@@ -1,0 +1,78 @@
+# Flintarr — Docker Compose example
+#
+# Quick start:
+#   cp .env.example .env   # edit PUID/PGID and MEDIA_DIR
+#   mkdir -p config data
+#   cp secrets.yml.example config/secrets.yml   # edit CHANGE_ME values
+#   cp watchlist.yml.example config/watchlist.yml
+#   docker compose up -d
+#
+# The image is intentionally Flintarr-only (~15 MB, non-root). FlexGet runs
+# separately on the host or as a sidecar if you use it.
+
+services:
+  flintarr:
+    # Prebuilt multi-arch image (linux/amd64, linux/arm64).
+    image: ghcr.io/andreisugu/flintarr:1.1.0
+    # Or build from source instead:
+    # build:
+    #   context: ..
+    #   dockerfile: Dockerfile
+
+    container_name: flintarr
+    restart: unless-stopped
+
+    # Run as your host user so bind-mounted files keep correct ownership.
+    user: "${PUID:-1000}:${PGID:-1000}"
+
+    # Hardened runtime: read-only rootfs, no new privileges, drop all caps.
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+    ports:
+      # Loopback only by default; put a reverse proxy in front for remote access.
+      - "127.0.0.1:8989:8989"
+
+    volumes:
+      - ./config:/config
+      - ./data:/data
+      # Media share, read-only. Override MEDIA_DIR in .env.
+      - ${MEDIA_DIR:-/srv/media}:/media:ro
+
+    environment:
+      # Timezone for calendar / log timestamps.
+      - TZ=${TZ:-UTC}
+
+      # --- Optional: uncomment and set as needed ---
+      # Built-in auth mode: "none" (default) | "header" | "token".
+      # - FLINTARR_AUTH_MODE=header
+      # - FLINTARR_AUTH_HEADER=Remote-User
+      # - FLINTARR_AUTH_MODE=token
+      # - FLINTARR_AUTH_TOKEN=CHANGE_ME_LONG_RANDOM_TOKEN
+      # Reverse-proxy subpath (e.g. /flintarr). Match your proxy config.
+      # - FLINTARR_BASE_PATH=/flintarr
+      # Prometheus metrics at GET /metrics (default false).
+      # - FLINTARR_ENABLE_METRICS=true
+      # Transmission web UI URL for queue deep-links.
+      # - FLINTARR_TRANSMISSION_WEB_URL=http://127.0.0.1:9091
+      # HMAC-SHA256 secret for inbound webhook signatures (X-Flintarr-Signature-256).
+      # - FLINTARR_WEBHOOK_SECRET=CHANGE_ME_HMAC_SECRET
+      # Preferred subtitle languages, comma-separated.
+      # - FLINTARR_SUBTITLE_LANGS=eng,spa
+      # Allow unauthenticated /calendar.ics subscriptions (default false).
+      # - FLINTARR_ALLOW_PUBLIC_ICS=true
+      # Trusted proxy CIDRs for X-Forwarded-For / auth headers.
+      # - FLINTARR_TRUSTED_PROXIES=127.0.0.1/32,::1/128,10.0.0.0/8
+
+    # Healthcheck matches the image default; uncomment to override.
+    # healthcheck:
+    #   test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8989/api/health"]
+    #   interval: 30s
+    #   timeout: 5s
+    #   start_period: 5s
+    #   retries: 3

@@ -1,0 +1,45 @@
+# Flintarr indexers.yml example
+#
+# Flintarr ships protocol-only adapters (Torznab, generic Torrent RSS, and
+# declarative JSON REST) with zero hardcoded public site URLs. Pass this file
+# via --indexers /etc/flexget/indexers.yml or FLINTARR_INDEXERS, or add
+# Torznab/RSS indexers directly in Settings -> Indexers.
+#
+# Lock down permissions if you include private API keys:
+#   sudo install -o flexget -g flexget -m 0600 indexers.yml.example /etc/flexget/indexers.yml
+
+indexers:
+  # 1. Standard Torznab endpoint (Prowlarr, Jackett, or private tracker)
+  - id: my-torznab
+    name: Example Torznab
+    type: torznab
+    url: https://torznab.example.com/api
+    api_key: CHANGE_ME
+    categories: [anime, shows, movie, "2000", "5000", "5070"]
+    enabled: true
+
+  # 2. Generic Torrent RSS feed with {query} substitution
+  - id: my-rss
+    name: Example RSS Feed
+    type: rss
+    url: "https://feeds.example.com/rss?q={query}"
+    categories: [anime, shows]
+    enabled: true
+
+  # 3. Generic JSON REST search endpoint with declarative field mapping
+  - id: my-json-api
+    name: Example JSON API
+    type: json
+    method: GET
+    url: "https://api.example.com/v1/search?q={query}"
+    categories: [shows, movie]
+    test_query: sample
+    json:
+      items_path: results
+      title: title
+      download_url: magnet_url
+      info_hash: info_hash
+      size: size_bytes
+      seeders: seeders
+      leechers: leechers
+    enabled: true

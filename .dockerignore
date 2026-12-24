@@ -1,0 +1,10 @@
+.git
+bin/
+build/
+dist/
+scripts/__pycache__/
+*.pyc
+examples/secrets.yml
+secrets.yml
+*.log
+.env

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="theme-color" content="#090d13" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Flintarr — Lightweight Media Calendar & Manager</title>
+  <script>
+    document.documentElement.dataset.theme = localStorage.getItem('flintarr_theme') || 'dark';
+  </script>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="./icon.svg" alt="Flintarr" class="brand-icon" />
+        <div>
+          <div class="brand-name">Flintarr <span class="brand-pill" id="brand-version" hidden></span></div>
+          <div class="brand-sub">FlexGet · Transmission</div>
+        </div>
+      </div>
+      <nav class="nav" id="main-nav">
+        <a href="#/calendar" data-route="calendar" class="nav-link"><span data-ico="calendar"></span> Calendar</a>
+        <a href="#/discover" data-route="discover" class="nav-link"><span data-ico="compass"></span> Discover</a>
+        <a href="#/series" data-route="series" class="nav-link"><span data-ico="tv"></span> Series <span class="badge" id="nav-series-count">0</span></a>
+        <a href="#/wanted" data-route="wanted" class="nav-link"><span data-ico="target"></span> Wanted <span class="badge warn" id="nav-wanted-count" hidden>0</span></a>
+        <a href="#/queue" data-route="queue" class="nav-link"><span data-ico="download"></span> Queue <span class="badge accent" id="nav-queue-count" hidden>0</span></a>
+        <a href="#/history" data-route="history" class="nav-link"><span data-ico="clock"></span> History</a>
+        <a href="#/movies" data-route="movies" class="nav-link"><span data-ico="film"></span> Movies</a>
+        <a href="#/settings" data-route="settings" class="nav-link"><span data-ico="settings"></span> Settings</a>
+      </nav>
+      <div class="sidebar-footer" id="health-panel">
+        <div class="health-row"><span class="dot" id="dot-tx"></span> Transmission</div>
+        <div class="health-row"><span class="dot" id="dot-nas"></span> Media NAS</div>
+        <div id="disk-gauge" class="disk-gauge" hidden>
+          <div class="disk-meta"><span id="disk-free">—</span><span id="disk-pct">0%</span></div>
+          <div class="progress"><div id="disk-bar" style="width:0%"></div></div>
+        </div>
+        <div class="health-meta" id="health-cache">Cache: loading…</div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <img src="./icon.svg" alt="" class="topbar-brand-mobile" />
+          <h1 id="page-title">Calendar</h1>
+        </div>
+        <div class="topbar-actions">
+          <button class="jump-trigger hide-mobile" id="btn-quick-jump" title="Quick Jump (Ctrl+K or /)">
+            <span data-ico="search"></span>
+            <span style="font-size:13px">Jump…</span>
+            <span class="jump-kbd">⌘K</span>
+          </button>
+          <button class="btn btn-ghost btn-icon show-mobile-only" id="btn-quick-jump-mob" title="Search & Quick Jump" aria-label="Search">
+            <span data-ico="search"></span>
+          </button>
+          <button class="btn btn-primary" id="btn-add-show" aria-label="Add Show or Movie">
+            <span data-ico="plus"></span>
+            <span class="hide-mobile">Add Media</span>
+          </button>
+          <button class="btn btn-secondary hide-mobile" id="btn-poll-now" title="Run FlexGet RSS check immediately">
+            <span data-ico="zap"></span> Poll Feeds
+          </button>
+          <button class="btn btn-ghost btn-icon hide-mobile" id="btn-refresh-meta" title="Refresh metadata & disk scan" aria-label="Sync metadata">
+            <span data-ico="refresh"></span>
+          </button>
+        </div>
+      </header>
+      <main id="view-root" class="content">
+        <div class="loading"><div class="spinner"></div><div>Loading Flintarr…</div></div>
+      </main>
+    </div>
+  </div>
+
+  <nav class="mobile-nav" id="mobile-nav" aria-label="Primary">
+    <a href="#/calendar" data-route="calendar"><span data-ico="calendar" data-ico-size="20"></span><span>Calendar</span></a>
+    <a href="#/series" data-route="series"><span data-ico="tv" data-ico-size="20"></span><span>Series</span></a>
+    <a href="#/discover" data-route="discover"><span data-ico="compass" data-ico-size="20"></span><span>Discover</span></a>
+    <a href="#/queue" data-route="queue"><span data-ico="download" data-ico-size="20"></span><span>Queue</span><span class="mob-badge" id="mob-queue-badge" hidden>0</span></a>
+    <button type="button" id="mob-menu-btn" data-route="more"><span data-ico="menu" data-ico-size="20"></span><span>More</span><span class="mob-badge warn" id="mob-wanted-badge" hidden>0</span></button>
+  </nav>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-stack"></div>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

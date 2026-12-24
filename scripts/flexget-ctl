@@ -1,0 +1,578 @@
+#!/usr/bin/env python3
+"""Manage the FlexGet watchlist and execute guarded runs against Transmission.
+
+Every filesystem location can be overridden through an environment variable so
+the helper works on hosts that do not use the reference layout:
+
+    FLINTARR_WATCHLIST     watchlist.yml             (/etc/flexget/watchlist.yml)
+    FLINTARR_CONFIG        generated FlexGet config  (/var/lib/flexget/config.yml)
+    FLINTARR_DB            FlexGet sqlite database   (/var/lib/flexget/db-config.sqlite)
+    FLINTARR_SECRETS       FlexGet secrets.yml       (/etc/flexget/secrets.yml)
+    FLINTARR_FLEXGET_BIN   flexget executable        (/opt/flexget/venv/bin/flexget)
+    FLINTARR_MEDIA_MOUNT   local media mount         (/mnt/nas/media)
+    FLINTARR_MEDIA_ROOT    media root on the router  (/mnt/media)
+    FLINTARR_SERVICE_USER  user FlexGet runs as      (flexget)
+"""
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+import yaml
+
+
+def _env_path(name, default):
+    value = os.environ.get(name)
+    return Path(value) if value else Path(default)
+
+
+def _resolve_flexget_bin():
+    override = os.environ.get("FLINTARR_FLEXGET_BIN")
+    if override:
+        return override
+    bundled = "/opt/flexget/venv/bin/flexget"
+    if os.access(bundled, os.X_OK):
+        return bundled
+    return shutil.which("flexget") or "flexget"
+
+
+WATCHLIST_PATH = _env_path("FLINTARR_WATCHLIST", "/etc/flexget/watchlist.yml")
+CONFIG_PATH = _env_path("FLINTARR_CONFIG", "/var/lib/flexget/config.yml")
+DB_PATH = _env_path("FLINTARR_DB", "/var/lib/flexget/db-config.sqlite")
+SECRETS_PATH = _env_path("FLINTARR_SECRETS", "/etc/flexget/secrets.yml")
+FLEXGET_BIN = _resolve_flexget_bin()
+MEDIA_MOUNT = _env_path("FLINTARR_MEDIA_MOUNT", "/mnt/nas/media")
+MEDIA_ROOT = (os.environ.get("FLINTARR_MEDIA_ROOT") or "/mnt/media").rstrip("/") or "/mnt/media"
+SERVICE_USER = os.environ.get("FLINTARR_SERVICE_USER") or "flexget"
+MEDIA_SUBDIRS = ("Anime", "Shows", "Movies")
+
+DEFAULT_ANIME_FEEDS = []
+DEFAULT_SHOW_FEEDS = []
+
+# Keys allowed to pass directly into FlexGet series config; all others (Flintarr UI metadata) are stripped.
+FLEXGET_SERIES_KEYS = {
+    "alternate_name",
+    "begin",
+    "path",
+    "quality",
+    "qualities",
+    "target",
+    "timeframe",
+    "from_group",
+    "identified_by",
+    "propers",
+    "exact",
+    "specials",
+    "set",
+}
+
+EP_CODE_RE = re.compile(r"^S(\d+)E(\d+)$", re.IGNORECASE)
+FALLBACK_SEASON_RE = re.compile(r"else\s*%\}\s*Season\s+(\d+)", re.IGNORECASE)
+
+
+def load_watchlist(path=WATCHLIST_PATH):
+    p = Path(path)
+    if not p.exists():
+        return {"anime_feeds": DEFAULT_ANIME_FEEDS, "show_feeds": DEFAULT_SHOW_FEEDS, "anime": [], "shows": []}
+    data = yaml.safe_load(p.read_text()) or {}
+    data.setdefault("anime_feeds", DEFAULT_ANIME_FEEDS)
+    data.setdefault("show_feeds", DEFAULT_SHOW_FEEDS)
+    data["anime"] = data.get("anime") or []
+    data["shows"] = data.get("shows") or []
+    return data
+
+
+def save_watchlist(data):
+    target = WATCHLIST_PATH
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=str(target.parent),
+            prefix=target.name + ".",
+            delete=False,
+            mode="w",
+            encoding="utf-8",
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=4096))
+            tmp.flush()
+        try:
+            import pwd
+            pw = pwd.getpwnam(SERVICE_USER)
+            os.chown(tmp_path, pw.pw_uid, pw.pw_gid)
+        except Exception:
+            pass
+        os.chmod(tmp_path, 0o640)
+        os.replace(tmp_path, target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def entry_title(item):
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict) and item:
+        return next(iter(item.keys()))
+    return ""
+
+
+def entry_monitored(item):
+    if isinstance(item, dict) and item:
+        opts = next(iter(item.values()))
+        if isinstance(opts, dict) and opts.get("monitored") is False:
+            return False
+    return True
+
+
+def _int_list(vals):
+    out = set()
+    for v in (vals or []):
+        try:
+            n = int(v)
+            if n >= 0:
+                out.add(n)
+        except (TypeError, ValueError):
+            pass
+    return sorted(out)
+
+
+def _fallback_season(opts):
+    path = str(opts.get("path") or "")
+    m = FALLBACK_SEASON_RE.search(path)
+    if m:
+        try:
+            return int(m.group(1))
+        except ValueError:
+            pass
+    return 1
+
+
+def build_monitor_reject_rules(items, is_anime=False):
+    """Build native FlexGet `if:` reject rules matching Sonarr's MonitoredEpisodeSpecification."""
+    rules = []
+    for item in (items or []):
+        if not isinstance(item, dict) or not item:
+            continue
+        title, opts = next(iter(item.items()))
+        if not isinstance(opts, dict):
+            continue
+        if opts.get("monitored") is False:
+            continue
+
+        t_lit = json.dumps(title)
+        fb_season = _fallback_season(opts) if is_anime else 0
+
+        # Canonical + legacy keys
+        unmon_seasons = _int_list(opts.get("unmonitored_seasons") or opts.get("ignored_seasons"))
+        mon_new = opts.get("monitor_new_seasons")
+        if mon_new is None:
+            mon_new = True
+
+        if mon_new is False:
+            allowed = _int_list(opts.get("monitored_seasons"))
+            if allowed:
+                rules.append(
+                    f"has_field('series_name') and series_name == {t_lit} "
+                    f"and has_field('series_season') and series_season not in {allowed}"
+                )
+                if is_anime and fb_season not in allowed:
+                    rules.append(
+                        f"has_field('series_name') and series_name == {t_lit} "
+                        f"and has_field('series_id_type') and series_id_type == 'sequence'"
+                    )
+            else:
+                rules.append(f"has_field('series_name') and series_name == {t_lit}")
+                continue
+        elif unmon_seasons:
+            rules.append(
+                f"has_field('series_name') and series_name == {t_lit} "
+                f"and has_field('series_season') and series_season in {unmon_seasons}"
+            )
+            if is_anime and fb_season in unmon_seasons:
+                rules.append(
+                    f"has_field('series_name') and series_name == {t_lit} "
+                    f"and has_field('series_id_type') and series_id_type == 'sequence'"
+                )
+
+        # Per-episode unmonitored list grouped by season
+        raw_eps = opts.get("unmonitored_episodes") or opts.get("ignored_episodes") or []
+        by_season = {}
+        for code in raw_eps:
+            m = EP_CODE_RE.match(str(code or "").strip())
+            if m:
+                sn, ep = int(m.group(1)), int(m.group(2))
+                if sn not in unmon_seasons:
+                    by_season.setdefault(sn, set()).add(ep)
+        for sn in sorted(by_season):
+            eps = sorted(by_season[sn])
+            rules.append(
+                f"has_field('series_name') and series_name == {t_lit} "
+                f"and has_field('series_season') and series_season == {sn} "
+                f"and has_field('series_episode') and series_episode in {eps}"
+            )
+            if is_anime and sn == fb_season:
+                rules.append(
+                    f"has_field('series_name') and series_name == {t_lit} "
+                    f"and has_field('series_id_type') and series_id_type == 'sequence' "
+                    f"and has_field('series_episode') and series_episode in {eps}"
+                )
+    return rules
+
+
+def filter_series_list(items):
+    """Filter out monitored: false entries and strip Flintarr-only metadata keys."""
+    out = []
+    for item in items:
+        if isinstance(item, str):
+            out.append(item)
+            continue
+        if not isinstance(item, dict) or not item:
+            continue
+        title, opts = next(iter(item.items()))
+        if not isinstance(opts, dict):
+            out.append(title)
+            continue
+        if opts.get("monitored") is False:
+            continue
+        cleaned = {k: v for k, v in opts.items() if k in FLEXGET_SERIES_KEYS and v not in (None, "", [])}
+        if cleaned:
+            out.append({title: cleaned})
+        else:
+            out.append(title)
+    return out
+
+
+def build_config(data):
+    raw_anime = data.get("anime") or []
+    raw_shows = data.get("shows") or []
+    anime = filter_series_list(raw_anime)
+    shows = filter_series_list(raw_shows)
+    anime_rules = build_monitor_reject_rules(raw_anime, is_anime=True)
+    show_rules = build_monitor_reject_rules(raw_shows, is_anime=False)
+    anime_feeds = data.get("anime_feeds") or DEFAULT_ANIME_FEEDS
+    show_feeds = data.get("show_feeds") or DEFAULT_SHOW_FEEDS
+
+    cfg = {
+        "variables": str(SECRETS_PATH),
+        "templates": {
+            "transmission": {
+                "transmission": {
+                    "host": "{? transmission.host ?}",
+                    "port": "{? transmission.port ?}",
+                    "username": "{? transmission.user ?}",
+                    "password": "{? transmission.pass ?}",
+                    "add_paused": False,
+                }
+            }
+        },
+        "tasks": {},
+    }
+
+    if anime:
+        task = {
+            "parsing": {"series": "guessit"},
+            "inputs": [{"rss": u} for u in anime_feeds],
+            "manipulate": [
+                {
+                    "title": {
+                        "replace": {
+                            "regexp": r"\b(?:Season|S)\s*0?(\d+)\s*-\s*(\d{1,3})(?=(?:v\d+)?\b)",
+                            "format": r"S\1E\2",
+                        }
+                    }
+                },
+                {
+                    "title": {
+                        "replace": {
+                            "regexp": r"\b(\d+)(?:nd|rd|th)\s+Season\s*-\s*(\d{1,3})(?=(?:v\d+)?\b)",
+                            "format": r"S\1E\2",
+                        }
+                    }
+                },
+            ],
+            "regexp": {
+                "reject": [
+                    r"\bBatch\b",
+                    r"\bComplete\b",
+                    r"\bBD\b",
+                    r"\bBlu-?Ray\b",
+                    r"\[RAW\]",
+                    r"\bRAW\b",
+                    r"\b480p\b",
+                    r"\bVOSTFR\b",
+                    r"\bFRENCH\b",
+                    r"\bESP\b",
+                    r"\bCastellano\b",
+                    r"\bBIG5\b",
+                ]
+            },
+            "series": {
+                "settings": {
+                    "anime": {
+                        "quality": "1080p",
+                        "target": "1080p h265",
+                        "timeframe": "4 hours",
+                        "identified_by": "auto",
+                        "propers": "24 hours",
+                        "path": MEDIA_ROOT + "/Anime/{{ series_name }}/{% if series_id_type == 'ep' %}Season {{ series_season|pad(2) }}{% else %}Season 01{% endif %}",
+                    }
+                },
+                "anime": anime,
+            },
+            "template": "transmission",
+        }
+        if anime_rules:
+            task["plugin_priority"] = {"if": 135}
+            task["if"] = [{cond: "reject"} for cond in anime_rules]
+        cfg["tasks"]["anime"] = task
+
+    if shows:
+        task = {
+            "parsing": {"series": "guessit"},
+            "inputs": [{"rss": u} for u in show_feeds],
+            "regexp": {
+                "reject": [
+                    r"\bComplete\b",
+                    r"\bBatch\b",
+                    r"\b480p\b",
+                    r"\bCAM\b",
+                    r"\bTS\b",
+                ]
+            },
+            "series": {
+                "settings": {
+                    "shows": {
+                        "quality": "720p-1080p",
+                        "target": "1080p h265",
+                        "timeframe": "8 hours",
+                        "identified_by": "ep",
+                        "propers": "24 hours",
+                        "path": MEDIA_ROOT + "/Shows/{{ series_name }}/Season {{ series_season|pad(2) }}",
+                    }
+                },
+                "shows": shows,
+            },
+            "template": "transmission",
+        }
+        if show_rules:
+            task["plugin_priority"] = {"if": 135}
+            task["if"] = [{cond: "reject"} for cond in show_rules]
+        cfg["tasks"]["shows"] = task
+
+    if not cfg["tasks"]:
+        cfg["tasks"]["noop"] = {"manual": True, "mock": [{"title": "noop"}]}
+
+    return cfg, len(anime), len(shows)
+
+
+def render_config(data, out_path=CONFIG_PATH):
+    cfg, na, ns = build_config(data)
+    target = Path(out_path)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=str(target.parent),
+            prefix=target.name + ".",
+            delete=False,
+            mode="w",
+            encoding="utf-8",
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True, width=4096))
+            tmp.flush()
+        try:
+            import pwd
+            pw = pwd.getpwnam(SERVICE_USER)
+            os.chown(tmp_path, pw.pw_uid, pw.pw_gid)
+        except Exception:
+            pass
+        os.chmod(tmp_path, 0o640)
+        os.replace(tmp_path, target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+    return na, ns
+
+
+def run_flexget(args, top_flags=None, config_path=CONFIG_PATH):
+    cmd = [FLEXGET_BIN] + (top_flags or []) + ["-c", str(config_path)] + args
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        cmd = ["sudo", "-u", SERVICE_USER] + cmd
+    return subprocess.run(cmd).returncode
+
+
+def emit_history_json():
+    out = {"tasks": [], "history": [], "releases": [], "failed": []}
+    if not DB_PATH.exists():
+        print(json.dumps(out))
+        return 0
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        for row in conn.execute("""
+            SELECT st.task, se.start, se.end, se.succeeded, se.produced,
+                   se.accepted, se.rejected, se.failed, se.abort_reason
+            FROM status_execution se
+            JOIN status_task st ON st.id = se.task_id
+            ORDER BY se.start DESC LIMIT 30
+        """):
+            out["tasks"].append(dict(row))
+    except Exception:
+        pass
+    try:
+        for row in conn.execute("""
+            SELECT id, feed, title, url, filename, time, details
+            FROM history ORDER BY time DESC LIMIT 100
+        """):
+            out["history"].append(dict(row))
+    except Exception:
+        pass
+    try:
+        for row in conn.execute("""
+            SELECT s.name AS series, ep.identifier, ep.season, ep.number,
+                   r.title, r.quality, r.downloaded, r.proper_count, r.first_seen
+            FROM episode_releases r
+            JOIN series_episodes ep ON ep.id = r.episode_id
+            JOIN series s ON s.id = ep.series_id
+            ORDER BY r.first_seen DESC LIMIT 100
+        """):
+            out["releases"].append(dict(row))
+    except Exception:
+        pass
+    try:
+        for row in conn.execute("""
+            SELECT title, url, tof, reason, count, retry_time
+            FROM failed ORDER BY tof DESC LIMIT 50
+        """):
+            out["failed"].append(dict(row))
+    except Exception:
+        pass
+    conn.close()
+    print(json.dumps(out, default=str))
+    return 0
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: flexget-ctl {list|add-anime <title>|add-show <title>|remove <title>|check|check-file <path>|test|run|status|series|history-json}")
+        sys.exit(2)
+
+    cmd = sys.argv[1]
+
+    if cmd == "history-json":
+        sys.exit(emit_history_json())
+
+    if cmd == "check-file":
+        if len(sys.argv) < 3:
+            print("Usage: flexget-ctl check-file <watchlist.yml>", file=sys.stderr)
+            sys.exit(2)
+        cand = load_watchlist(sys.argv[2])
+        tmp_dir = Path(CONFIG_PATH).parent
+        try:
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            if not os.access(tmp_dir, os.W_OK):
+                raise PermissionError(f"{tmp_dir} is not writable")
+        except OSError:
+            tmp_dir = Path(tempfile.gettempdir())
+        fd, tmp = tempfile.mkstemp(prefix="flexget-check-", suffix=".yml", dir=str(tmp_dir))
+        os.close(fd)
+        try:
+            render_config(cand, out_path=tmp)
+            sys.exit(run_flexget(["check"], config_path=tmp))
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    data = load_watchlist()
+
+    if cmd == "list":
+        print("Anime (%d):" % len(data["anime"]))
+        for x in data["anime"]:
+            tag = "" if entry_monitored(x) else " [paused]"
+            print(f"  - {entry_title(x)}{tag}")
+        print("Shows (%d):" % len(data["shows"]))
+        for x in data["shows"]:
+            tag = "" if entry_monitored(x) else " [paused]"
+            print(f"  - {entry_title(x)}{tag}")
+        return
+
+    if cmd in ("add-anime", "add-show"):
+        if len(sys.argv) < 3:
+            print(f"Usage: flexget-ctl {cmd} \"Title\"", file=sys.stderr)
+            sys.exit(2)
+        title = " ".join(sys.argv[2:]).strip()
+        key = "anime" if cmd == "add-anime" else "shows"
+        if any(entry_title(x).lower() == title.lower() for x in data[key]):
+            print(f"Already in {key}: {title}")
+        else:
+            data[key].append(title)
+            save_watchlist(data)
+            print(f"Added to {key}: {title}")
+        render_config(data)
+        sys.exit(run_flexget(["check"]))
+
+    if cmd == "remove":
+        if len(sys.argv) < 3:
+            print("Usage: flexget-ctl remove \"Title\"", file=sys.stderr)
+            sys.exit(2)
+        target = " ".join(sys.argv[2:]).strip().lower()
+        removed = False
+        for key in ("anime", "shows"):
+            before = len(data[key])
+            data[key] = [x for x in data[key] if entry_title(x).lower() != target]
+            if len(data[key]) < before:
+                removed = True
+                print(f"Removed from {key}: {target}")
+        if not removed:
+            print(f"Not found: {target}")
+            sys.exit(1)
+        save_watchlist(data)
+        render_config(data)
+        sys.exit(run_flexget(["check"]))
+
+    if cmd == "check":
+        render_config(data)
+        sys.exit(run_flexget(["check"]))
+
+    if cmd == "test":
+        na, ns = render_config(data)
+        if na == 0 and ns == 0:
+            print("Watchlist is empty (nothing to test against feeds yet). Running check...")
+            sys.exit(run_flexget(["check"]))
+        sys.exit(run_flexget(["execute", "--no-cache"], top_flags=["--test"]))
+
+    if cmd == "run":
+        na, ns = render_config(data)
+        if na == 0 and ns == 0:
+            print("FlexGet watchlist empty; skipping run.")
+            sys.exit(0)
+        if not any((MEDIA_MOUNT / name).is_dir() for name in MEDIA_SUBDIRS):
+            print("Media drive not mounted; skipping run safely.")
+            sys.exit(0)
+        sys.exit(run_flexget(["execute"]))
+
+    if cmd in ("status", "series"):
+        render_config(data)
+        sys.exit(run_flexget([cmd, "list"] if cmd == "series" else ["status"]))
+
+    print(f"Unknown command: {cmd}", file=sys.stderr)
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

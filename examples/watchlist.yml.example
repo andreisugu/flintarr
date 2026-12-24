@@ -1,0 +1,57 @@
+# Flintarr watchlist.yml starter
+#
+# This file is shared with FlexGet and is the single source of truth for both
+# the UI and the scheduled `flexget.timer` run. Flintarr reads it without
+# locking; it rewrites it atomically after validating the candidate through
+# `flexget-ctl check-file`.
+#
+#   sudo install -d -o flexget -g flexget -m 0750 /etc/flexget
+#   sudo install -o flexget -g flexget -m 0640 watchlist.yml.example /etc/flexget/watchlist.yml
+#
+# Entries are a mapping of series title -> options. A bare string title is also
+# valid and means "monitor everything with defaults".
+#
+# Feed URLs below are public examples; put your own real feeds in your deployed
+# copy rather than in git.
+
+# RSS feeds polled for anime releases (replace with your own feeds).
+anime_feeds:
+  - https://feeds.example.com/anime.rss
+
+# RSS feeds polled for TV releases (replace with your own feeds).
+show_feeds:
+  - https://feeds.example.com/shows.rss
+
+# Anime entries. `path` is built from --router-media, so it must use the media
+# root as Transmission sees it, not the local read-only mount.
+anime:
+  # Simplest form: title only, all defaults. Quote titles that contain ": ".
+  - "Frieren: Beyond Journey's End"
+
+  # Full form: fansub preference, per-season monitoring, quality floor.
+  - Sousou no Frieren:
+      from_group: SubGroup          # preferred release group
+      quality: 1080p                # quality floor written into the generated FlexGet task
+      monitor_new_seasons: true     # pick up future seasons automatically
+      unmonitored_seasons: [2]      # skip season 2 without unmonitoring the show
+      unmonitored_episodes: [S01E12, S01E13]  # skip individual episodes
+      alternate_name:               # alternate titles used for release matching
+        - Frieren
+      begin: S01E01                 # watermark: ignore releases before this
+      path: "/mnt/media/Anime/Sousou no Frieren/Season {{ series_season|pad(2) }}"
+
+# TV entries.
+shows:
+  - Severance
+  - Andor:
+      quality: 1080p
+      must_contain: [AMZN, WEB-DL]   # required tokens in the release title
+      must_not_contain: [CAM, TS]    # reject releases containing these
+      tags: [premium]                # free-form UI tags
+      begin: S02E01
+      path: "/mnt/media/Shows/Andor/Season {{ series_season|pad(2) }}"
+
+# UI-only keys above (tags, monitor_mode, profile_id, must_contain,
+# must_not_contain, anilist_id, tvmaze_id, imdb_id, unmonitored_*) are stripped
+# before FlexGet sees the generated config. Only FlexGet's own series keys pass
+# through.

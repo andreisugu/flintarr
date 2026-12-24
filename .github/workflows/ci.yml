@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (fmt, vet, race tests, static builds, frontend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::These files are not formatted with gofmt:"
+            echo "$unformatted"
+            echo "----- gofmt -d -----"
+            gofmt -d $unformatted
+            exit 1
+          fi
+          echo "all Go files are gofmt-clean"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test (race)
+        run: go test -race -count=1 ./...
+
+      - name: Static cross-builds
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          for target in linux/amd64 linux/arm64 linux/arm/7 darwin/amd64 darwin/arm64 windows/amd64; do
+            IFS='/' read -r goos goarch goarm <<< "$target"
+            out="/tmp/flintarr_${goos}_${goarch}${goarm:+v${goarm}}"
+            [ "$goos" = "windows" ] && out="${out}.exe"
+            echo "::group::build ${goos}/${goarch}${goarm:+v${goarm}}"
+            GOOS="$goos" GOARCH="$goarch" GOARM="${goarm:-}" \
+              go build -trimpath -ldflags="-s -w" -o "$out" ./cmd/flintarr
+            file "$out"
+            case "$goos" in
+              linux)
+                if ! file "$out" | grep -q "statically linked"; then
+                  echo "::error::$out is not a static binary"
+                  exit 1
+                fi
+                ;;
+              windows)
+                # PE32+ executable check; Go Windows binaries are static by default.
+                if ! file "$out" | grep -qE "PE32\+ executable|PE32 executable"; then
+                  echo "::error::$out is not a PE32+ executable"
+                  exit 1
+                fi
+                ;;
+              darwin)
+                # Mach-O binaries are static too but print as "Mach-O 64-bit ...".
+                if ! file "$out" | grep -q "Mach-O"; then
+                  echo "::error::$out is not a Mach-O binary"
+                  exit 1
+                fi
+                ;;
+            esac
+            echo "::endgroup::"
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Frontend module syntax
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(web/js/*.js web/js/views/*.js)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::no frontend JS files found"
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            echo "checking $f"
+            # --input-type only applies to stdin input, so pipe the file in.
+            node --input-type=module --check < "$f"
+          done
+
+      - name: flexget-ctl syntax
+        run: python3 -m py_compile scripts/flexget-ctl
+
+  docker-build:
+    name: Docker build (no push)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image (linux/amd64, linux/arm64 — no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false
+          load: false
+          build-args: |
+            VERSION=ci
+            COMMIT=${{ github.sha }}
+            DATE=${{ github.event.head_commit.timestamp || '' }}
+          tags: |
+            flintarr:ci
+          cache-from: |
+            type=gha
+          cache-to: |
+            type=gha,mode=max

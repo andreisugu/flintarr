@@ -1,0 +1,121 @@
+# Flintarr reverse proxy example (Traefik)
+#
+# Two ways to wire Traefik in front of Flintarr:
+#   1. Dynamic file provider (this file) — good for a binary on the host.
+#   2. Docker labels (commented below) — good when Flintarr runs in Compose.
+#
+# Flintarr binds to 127.0.0.1:8989 by default. Terminate TLS at Traefik and
+# add an auth gate before exposing off-host.
+
+# --- Dynamic file provider configuration -----------------------------------
+# Reference this file from your static traefik.yml:
+#
+#   providers:
+#     file:
+#       filename: /etc/traefik/dynamic/flintarr.yml
+#       watch: true
+#
+# Replace flintarr.example.com with your domain.
+
+http:
+  routers:
+    flintarr:
+      rule: "Host(`flintarr.example.com`)"
+      entrypoints:
+        - websecure
+      service: flintarr
+      tls:
+        certResolver: letsencrypt
+      # Optional: attach a forwardAuth middleware (Authelia / Authentik /
+      # oauth2-proxy). The auth service returns the username in a header;
+      # set FLINTARR_AUTH_MODE=header and FLINTARR_AUTH_HEADER=Remote-User
+      # on the Flintarr side to match.
+      # middlewares:
+      #   - authelia
+      #   - flintarr-headers
+
+    # Optional: subpath hosting. Two approaches:
+    #   a) StripPrefix middleware + NO --base-path on Flintarr (proxy rewrites
+    #      the path; the frontend must use relative asset URLs, which it does).
+    #   b) Set FLINTARR_BASE_PATH=/flintarr on Flintarr and do NOT strip —
+    #      Flintarr serves everything under the prefix itself.
+    # Pick one; do not combine both.
+    # flintarr-subpath:
+    #   rule: "Host(`example.com`) && PathPrefix(`/flintarr`)"
+    #   entrypoints:
+    #     - websecure
+    #   service: flintarr
+    #   tls:
+    #     certResolver: letsencrypt
+    #   middlewares:
+    #     - flintarr-stripprefix
+    #     - authelia
+
+  services:
+    flintarr:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:8989"
+
+  middlewares:
+    # Example forwardAuth middleware (adjust to your auth service).
+    # authelia:
+    #   forwardAuth:
+    #     address: "http://127.0.0.1:9091/api/authz"
+    #     authResponseHeaders:
+    #       - Remote-User
+    #       - Remote-Groups
+    #       - Remote-Name
+    #       - Remote-Email
+
+    # Example StripPrefix for subpath approach (a) above.
+    # flintarr-stripprefix:
+    #   stripPrefix:
+    #     prefixes:
+    #       - /flintarr
+
+    # Security headers.
+    flintarr-headers:
+      headers:
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: same-origin
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+
+# --- /metrics: keep internal-only ------------------------------------------
+# Prometheus metrics are enabled with FLINTARR_ENABLE_METRICS=true and served
+# at GET /metrics. Do NOT route /metrics through a public router. Either omit
+# it entirely, or add a dedicated internal-only router:
+#
+#   flintarr-metrics:
+#     rule: "Host(`flintarr.example.com`) && Path(`/metrics`)"
+#     entrypoints: [websecure]
+#     service: flintarr
+#     tls: { certResolver: letsencrypt }
+#     middlewares:
+#       - ip-allowlist   # ipAllowlist with your monitoring subnet only
+
+# --- Docker labels alternative ----------------------------------------------
+# If Flintarr runs as a Compose service on the same Docker network as Traefik,
+# replace the file-provider block above with labels on the service:
+#
+#   services:
+#     flintarr:
+#       image: ghcr.io/andreisugu/flintarr:1.1.0
+#       # ... volumes, env, etc. (see docker-compose.yml) ...
+#       labels:
+#         traefik.enable: "true"
+#         traefik.http.routers.flintarr.rule: "Host(`flintarr.example.com`)"
+#         traefik.http.routers.flintarr.entrypoints: "websecure"
+#         traefik.http.routers.flintarr.tls.certresolver: "letsencrypt"
+#         traefik.http.services.flintarr.loadbalancer.server.port: "8989"
+#         # Optional forwardAuth (Authelia/Authentik):
+#         # traefik.http.routers.flintarr.middlewares: "authelia@file"
+#         # Subpath: use StripPrefix OR --base-path, not both (see notes above):
+#         # traefik.http.middlewares.flintarr-stripprefix.stripprefix.prefixes: "/flintarr"
+#         # traefik.http.routers.flintarr.middlewares: "flintarr-stripprefix"
+#
+# Note: with the Docker provider, Flintarr must listen on 0.0.0.0 (the image
+# default FLINTARR_LISTEN=0.0.0.0:8989 already does) so Traefik can reach it
+# over the container network. Keep /metrics off public routers either way.

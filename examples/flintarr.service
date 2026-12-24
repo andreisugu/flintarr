@@ -1,0 +1,68 @@
+[Unit]
+Description=Flintarr — low-RAM FlexGet + Transmission web UI
+Documentation=https://github.com/andreisugu/flintarr
+After=network-online.target flexget.timer
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=flexget
+Group=flexget
+# Read-only journal access for the in-app log viewer.
+SupplementaryGroups=systemd-journal
+
+ExecStart=/usr/local/bin/flintarr \
+  --listen 127.0.0.1:8989 \
+  --watchlist /etc/flexget/watchlist.yml \
+  --secrets /etc/flexget/secrets.yml \
+  --cache /var/lib/flexget/flintarr-cache.json \
+  --state /var/lib/flexget/flintarr-state.json \
+  --media-mount /mnt/nas/media \
+  --router-media /mnt/media \
+  --webdav-prefix /media/ \
+  --flexget-ctl /usr/local/bin/flexget-ctl \
+  --subtitle-langs eng \
+  --refresh 6h
+# Optional: POST to a local rescan hook on torrent completion / rename.
+#   --rescan-webhook http://127.0.0.1:9000/rescan
+
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=20s
+KillMode=mixed
+
+# Steady state is ~11-16 MB RSS; the headroom covers short flexget-ctl Python bursts.
+MemoryMax=256M
+TasksMax=64
+
+# Hardening: unprivileged, no new privileges, minimal filesystem surface.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+SystemCallArchitectures=native
+UMask=0027
+
+# Only this state directory and the watchlist/secrets live here; media is read-only.
+ReadWritePaths=/etc/flexget /var/lib/flexget
+ReadOnlyPaths=/mnt/nas/media
+
+# Secrets are 0600 and owned by the service user; never world-readable.
+#   /etc/flexget/secrets.yml (0600)
+#   /etc/flexget/watchlist.yml (0640)
+
+[Install]
+WantedBy=multi-user.target

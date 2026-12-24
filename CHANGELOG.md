@@ -1,0 +1,67 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [1.1.0]
+
+### Added
+
+- **`FLINTARR_*` environment variables for every CLI flag.** Precedence is default < env < flag, so container and systemd deployments can configure Flintarr without wrapper scripts. New flags include `--transmission-web-url`, `--base-path`, `--webhook-secret`, `--auth-mode`, `--auth-header`, `--auth-token`, `--trusted-proxies`, `--metrics`, and `--allow-public-ics`.
+- **Optional Docker image.** Multi-stage, non-root (UID/GID 1000) Alpine image at ~15 MB, published to `ghcr.io/andreisugu/flintarr` for `linux/amd64` and `linux/arm64`. Ships with a hardened `examples/docker-compose.yml` (read-only rootfs, `no-new-privileges`, `cap_drop: ALL`, loopback port binding) and `.env.example`. The image is intentionally Flintarr-only; FlexGet runs separately on the host or as a sidecar.
+- **Optional built-in auth.** `--auth-mode header` trusts a username header (default `Remote-User`) injected by a reverse proxy from `--trusted-proxies` CIDRs; `--auth-mode token` adds a shared-secret login via `POST /api/auth/login` / `POST /api/auth/logout`. Both are off by default (`none`).
+- **HMAC-SHA256 webhook signing.** `--webhook-secret` requires inbound webhooks (e.g. `/api/hooks/torrent-done`) to carry a valid `X-Flintarr-Signature-256` header. Outbound notifications can be signed the same way via `notify.secret` in `secrets.yml`.
+- **Prometheus metrics.** `--metrics` (or `FLINTARR_ENABLE_METRICS=true`) exposes text-format metrics at `GET /metrics`. Documented as internal-only in all reverse-proxy examples.
+- **Backup restore.** `POST /api/backup/restore` restores watchlist + state from a previously exported `GET /api/backup` JSON; the frontend Settings view supports drag-and-drop backup import.
+- **Additional notification backends.** `notify.type` now supports `ntfy` | `discord` | `webhook` (generic JSON) | `apprise` (Apprise API `/notify/<key>`), alongside the existing options.
+- **Reverse-proxy subpath hosting.** `--base-path /flintarr` serves the frontend and API under a URL prefix using relative asset URLs. Annotated examples for nginx, Caddy (`handle_path`), and Traefik (`StripPrefix` vs `--base-path`).
+- **Windows support.** `windows/amd64` builds are published as `flintarr_<version>_windows_amd64.zip` (containing `flintarr.exe`, `scripts/flexget-ctl`, `examples/`, `README.md`, `LICENSE`). CI cross-compiles and format-checks all six targets (Linux ×3, macOS ×2, Windows ×1).
+- **Frontend QoL.** Dark / Light / System theme sync, `:focus-visible` focus rings, and relative `--base-path` asset URLs.
+- **Graceful degradation on non-systemd hosts.** `/api/logs` reports `available: false` on macOS, Windows, and container hosts instead of erroring.
+- **Reverse-proxy examples.** New [examples/Caddyfile](examples/Caddyfile) and [examples/traefik.yml](examples/traefik.yml); [examples/nginx.conf](examples/nginx.conf) updated with header-auth, subpath, and `/metrics` lockdown notes.
+- **CI Docker build check.** A `docker-build` job verifies the multi-arch image builds cleanly on every push without pushing.
+
+### Security
+
+- Docker image runs as non-root UID/GID 1000 with read-only rootfs, `no-new-privileges`, and all capabilities dropped; Compose example binds to `127.0.0.1` only.
+- Header-based auth only honors auth headers from `--trusted-proxies` CIDRs (default loopback), preventing spoofing.
+- Inbound webhooks support HMAC-SHA256 verification via `--webhook-secret`; outbound notifications support HMAC signing via `notify.secret`.
+- `/metrics` and `/calendar.ics` remain opt-in and documented as internal-only / auth-gated by default.
+
+## [1.0.0] - 2026-12-14
+
+The first public release of Flintarr: a Sonarr + Prowlarr + Seerr style web UI and micro-API for FlexGet + Transmission + WebDAV, distributed as one static Go binary.
+
+### Added
+
+- **Single static binary.** `CGO_ENABLED=0` build with the frontend embedded via `go:embed`. No containers, no database server, no message broker; ~11–16 MB steady RSS and sub-50 ms startup.
+- **Calendar & metadata.** Sonarr-style week and month calendars built from keyless AniList GraphQL (anime), TVMaze (TV), and TheXEM scene-numbering badges, merged with on-disk files and live Transmission downloads, plus a subscribable `/calendar.ics` feed.
+- **Granular monitoring & Season Pass.** Per-show monitor modes (`future`, `current`, `all`, `none`), per-season and per-episode toggles, multi-select Season Pass bulk edits, monitor presets, named quality profiles, custom tags, must-contain / must-not-contain rules, and new-season / ended lifecycle alerts.
+- **Discover.** Browse feeds for airing, next-season, and trending anime plus popular TV and movies, with `In Library` badges and one-click Add to Flintarr.
+- **Multi-indexer search & custom formats.** Parallel search across user-configured Torznab, RSS, and JSON indexers, scored by TRaSH-inspired custom formats, quality profiles, and a release-title sandbox.
+- **Wanted & blocklist.** Missing episodes filtered by monitor mode, `begin:` watermarks, and dismissed overrides; sub-1080p cutoff-unmet detection; persistent blocklist with one-click Blocklist & Retry.
+- **Safe WebDAV rename & keyless subtitles.** Confined RFC 4918 `MOVE` renames into `Show - S01E01.ext` that skip actively seeding files, and OpenSubtitles v3 `.srt` downloads placed beside episodes via WebDAV `PUT`.
+- **Queue & notifications.** Live Transmission queue, Turtle Mode alt-speed toggle, finished-seed auto-clean, completion hook at `/api/hooks/torrent-done`, live journald viewers, and optional ntfy / Discord alerts.
+- **Mobile PWA & command palette.** Installable dark-mode PWA with client-side routing, and a `Ctrl+K` / `/` quick-jump command palette.
+- **Configurable runtime.** Flags for listen address, watchlist, secrets, cache, state, media mount, router media root, WebDAV prefix, `flexget-ctl` path, metadata refresh interval, dev frontend directory, and `--version`. `scripts/flexget-ctl` honors matching `FLINTARR_*` environment variables.
+- **`--rescan-webhook`.** Optional HTTP POST notification on torrent completion and rename.
+- **`--subtitle-langs`.** Configurable preferred subtitle language order instead of a hardcoded pair.
+- **`/api/health` additions.** Reports `version` and `media_root` alongside mount, disk, WebDAV, wanted, and cache health.
+- **Release engineering.** Tag-driven release workflow publishing static tarballs for `linux/amd64`, `linux/arm64`, `linux/armv7`, `darwin/amd64`, and `darwin/arm64`, with a `SHA256SUMS.txt` manifest. CI enforces `gofmt`, `go vet`, race-enabled tests, static cross-builds, frontend module syntax, and `flexget-ctl` syntax.
+- **Deployment examples.** Hardened systemd unit, nginx reverse-proxy config, and annotated `secrets.yml` / `watchlist.yml` samples under `examples/`.
+- **Documentation.** Rewritten README, architecture and API contract in `docs/ARCHITECTURE.md`, `SECURITY.md`, and `CONTRIBUTING.md`.
+
+### Security
+
+- Loopback-only bind by default with no built-in authentication, intended to sit behind an authenticating reverse proxy.
+- Unprivileged runtime user with `NoNewPrivileges`, `PrivateTmp`, and `ProtectSystem=strict`; journal access is read-only via group membership.
+- Transmission and WebDAV paths confined to their configured roots; renames never touch actively seeding files.
+- `secrets.yml` values and webhook URLs redacted from `/api/backup` and never logged.
+- `flexget-ctl` children isolated in their own process group and terminated as a group.
+
+[Unreleased]: https://github.com/andreisugu/flintarr/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/andreisugu/flintarr/releases/tag/v1.1.0
+[1.0.0]: https://github.com/andreisugu/flintarr/releases/tag/v1.0.0

@@ -1,0 +1,9 @@
+/bin/
+/flintarr
+*.test
+*.out
+.env
+secrets.yml
+
+__pycache__/
+*.pyc

@@ -1,0 +1,76 @@
+# Flintarr reverse proxy example (Caddy)
+#
+# Caddy terminates TLS automatically (Let's Encrypt / ZeroSSL) and proxies to
+# Flintarr on loopback. Flintarr itself binds to 127.0.0.1:8989 by default.
+#
+# Install:
+#   sudo install -m 0644 Caddyfile /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
+#
+# Replace flintarr.example.com with your domain. Ensure DNS points at this host
+# and ports 80/443 are reachable for the ACME challenge.
+
+flintarr.example.com {
+
+	# Proxy everything to the Flintarr binary on loopback.
+	reverse_proxy 127.0.0.1:8989
+
+	# --- Optional: Basic Auth gate -----------------------------------------
+	# Flintarr has no login page of its own when FLINTARR_AUTH_MODE=none.
+	# Uncomment to add one here (caddy run adapts the Caddyfile automatically):
+	#
+	#   basic_auth {
+	#       youruser JDJhJDE0J...bcrypt-hash...   # caddy hash-password
+	#   }
+
+	# --- Optional: forward_auth (Authelia / Authentik / oauth2-proxy) ------
+	# Delegate authentication to an existing SSO service. The proxy passes the
+	# authenticated username in a header; set FLINTARR_AUTH_MODE=header and
+	# FLINTARR_AUTH_HEADER=Remote-User on the Flintarr side to match.
+	#
+	#   forward_auth http://127.0.0.1:9091 {
+	#       uri /api/authz
+	#       copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+	#   }
+
+	# --- Optional: subpath hosting -----------------------------------------
+	# To serve Flintarr under a subpath (e.g. https://example.com/flintarr),
+	# set FLINTARR_BASE_PATH=/flintarr on the Flintarr side and use
+	# handle_path to strip the prefix before proxying:
+	#
+	#   handle_path /flintarr/* {
+	#       reverse_proxy 127.0.0.1:8989
+	#   }
+	#   redir /flintarr /flintarr/ 308
+	#
+	# Without --base-path, prefer a dedicated subdomain instead (simpler).
+
+	# --- /metrics: keep internal-only --------------------------------------
+	# Prometheus metrics are enabled with FLINTARR_ENABLE_METRICS=true and
+	# served at GET /metrics. Do NOT expose this path publicly — restrict it
+	# to your monitoring host or internal network:
+	#
+	#   @metrics path /metrics
+	#   handle @metrics {
+	#       @internal remote_ip 10.0.0.0/8 127.0.0.1
+	#       handle @internal {
+	#           reverse_proxy 127.0.0.1:8989
+	#       }
+	#       respond 403
+	#   }
+
+	# --- /calendar.ics -----------------------------------------------------
+	# Calendar apps (phone/desktop subscribers) often cannot send auth
+	# headers. By default Flintarr keeps /calendar.ics behind the same auth
+	# as everything else. To allow unauthenticated subscriptions, set
+	# FLINTARR_ALLOW_PUBLIC_ICS=true on the Flintarr side — understand that
+	# this exposes your episode schedule to anyone who can reach the host.
+
+	# Baseline security headers (Caddy sets some by default; these extend).
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy same-origin
+		-Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+}

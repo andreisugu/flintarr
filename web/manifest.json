@@ -1,0 +1,16 @@
+{
+  "name": "Flintarr",
+  "short_name": "Flintarr",
+  "description": "Flintarr — Small, sharp, and built to spark fast. Lightweight media calendar & manager for FlexGet and Transmission.",
+  "start_url": "./#/calendar",
+  "display": "standalone",
+  "background_color": "#090d13",
+  "theme_color": "#090d13",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
