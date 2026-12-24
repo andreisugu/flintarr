@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0]
+
+### Added
+
+- **5-in-1 Companion `*arr` & Seerr APIs.** Clean-room compatibility endpoints for Sonarr v3 (`/sonarr`), Radarr v3 (`/radarr`), Prowlarr v1 (`/prowlarr`, including Torznab XML at `/prowlarr/{id}/api`), Bazarr v1 (`/bazarr`), and Seerr/Jellyseerr v1 (`/seerr`, including keyless poster imageproxy), authenticated with a single auto-generated API key (`--api-key` / `FLINTARR_API_KEY`). Documented in `docs/COMPATIBILITY.md`.
+- **Unified Movie Library & Flattening.** First-class Radarr-style movie grid, detail pages, disk import, minimum availability (`announced`, `in_cinemas`, `released`), quality cutoff tracking, multi-file release flattening, and junk-folder cleanup.
+- **LocalFS Storage Backend & Hardlinks.** `--storage-mode` (`auto|webdav|local`), `--hardlinks`, and `--download-path-map` (`remote=local`). Hardlinks keep active seeds intact; `EXDEV` falls back to atomic copy with a one-time actionable hint instead of moving active seeds; `deleteFiles=true` unlinks only the media-library copy.
+- **qBittorrent WebUI API v2.** Native pure-stdlib qBittorrent client supporting 4.x and 5.x (`/api/v2/app/webapiVersion` detection for `pause`/`resume` vs `stop`/`start`), transparent `403` SID re-authentication, and raw `.torrent` multipart uploads alongside Transmission base64 `metainfo` uploads.
+- **Protocol-Only Indexer Engine & Circuit Breakers.** Zero hardcoded tracker URLs: bring your own Torznab (`?t=caps`, category overrides, server-side `.torrent` byte grabs), generic Torrent RSS, or declarative JSON endpoints via `--indexers` (`examples/indexers.yml.example`) or **Settings → Indexers**, protected by per-indexer exponential backoff circuit breakers and backup API-key redaction.
+- **One-Shot Sonarr / Radarr Migration (`flintarr import`).** Migrate live Sonarr v3 and Radarr v3 libraries into `watchlist.yml` and `flintarr-state.json` with `--dry-run` preview and duplicate protection.
+- **Per-Series Scene/Cour Offsets.** Manual `season_offset` and `episode_offset` overrides in `watchlist.yml` and the Edit Show modal.
+- **Crash-Safe State Persistence.** `fsync` before atomic rename and rolling 5-snapshot local backups (`flintarr-state.json.bak.1..5`).
+- **CI Footprint & Latency Gate + Native Linux Packages.** CI enforces static binary size ≤ 15 MiB, cold startup ≤ 500 ms, and synthetic 500-show + 2,000-movie library heap ≤ 25 MiB. Release workflow now publishes native `.deb` and `.rpm` packages (`amd64`, `arm64`) alongside tarballs, Windows `.zip`, and multi-arch GHCR Docker images.
+
 ## [1.1.0]
 
 ### Added

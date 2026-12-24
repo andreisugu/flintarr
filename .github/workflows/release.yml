@@ -163,13 +163,35 @@ jobs:
           fi
           ls -lh dist
 
+      - name: Build Linux packages (.deb / .rpm)
+        if: matrix.goos == 'linux' && (matrix.goarch == 'amd64' || matrix.goarch == 'arm64')
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          ARCH_LABEL: ${{ matrix.arch_label }}
+          NFPM_ARCH: ${{ matrix.goarch }}
+          NFPM_VERSION: ${{ steps.meta.outputs.version }}
+          NFPM_TOOL_VERSION: "2.49.2"
+        run: |
+          set -euo pipefail
+          export NFPM_VERSION="${NFPM_VERSION#v}"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_TOOL_VERSION}/nfpm_${NFPM_TOOL_VERSION}_Linux_x86_64.tar.gz" \
+            | tar -xz -C /tmp nfpm
+          /tmp/nfpm version
+          /tmp/nfpm package --config packaging/nfpm.yaml --packager deb \
+            --target "dist/flintarr_${VERSION}_linux_${ARCH_LABEL}.deb"
+          /tmp/nfpm package --config packaging/nfpm.yaml --packager rpm \
+            --target "dist/flintarr_${VERSION}_linux_${ARCH_LABEL}.rpm"
+          ls -lh dist/*.deb dist/*.rpm
+
       - uses: actions/upload-artifact@v4
         with:
           name: flintarr-${{ matrix.goos }}-${{ matrix.arch_label }}
           path: |
             dist/*.tar.gz
             dist/*.zip
-          if-no-files-found: error
+            dist/*.deb
+            dist/*.rpm
+          if-no-files-found: ignore
           retention-days: 7
 
   docker:
@@ -246,7 +268,7 @@ jobs:
           cd dist
           ls -l
           shopt -s nullglob
-          archives=(*.tar.gz *.zip)
+          archives=(*.tar.gz *.zip *.deb *.rpm)
           if [ ${#archives[@]} -eq 0 ]; then
             echo "::error::no archives found to hash"
             exit 1
@@ -262,4 +284,6 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.deb
+            dist/*.rpm
             dist/SHA256SUMS.txt

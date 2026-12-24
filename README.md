@@ -175,24 +175,24 @@ flowchart LR
     ST[("watchlist.yml<br/>state.json")]
     FG["FlexGet Timer<br/>(optional RSS runner)"]
   end
-  TR["Transmission<br/>(JSON-RPC)"]
-  DAV["WebDAV Media Share"]
-  EXT["Keyless Metadata, Subtitles<br/>&amp; 8 Indexers"]
+  TR["Transmission / qBittorrent"]
+  DAV["LocalFS Hardlinks<br/>or WebDAV Share"]
+  EXT["Metadata, Subtitles<br/>&amp; User Indexers"]
 
   UI -->|REST| FA
   APPS -->|"X-Api-Key (/sonarr /radarr /prowlarr /bazarr /seerr)"| FA
   FA -->|atomic read/write| ST
   FG -->|reads| ST
-  FA -->|JSON-RPC| TR
+  FA -->|RPC / WebUI v2| TR
   FG -->|adds torrents| TR --> DAV
-  FA -->|confined MOVE / PUT / DELETE| DAV
+  FA -->|hardlink / MOVE / PUT / DELETE| DAV
   FA -->|HTTPS| EXT
 ```
 
 ### Design Boundaries
-- **No built-in torrent client** — delegates downloads cleanly to Transmission over JSON-RPC.
-- **No database server or message broker** — state lives in flat JSON and YAML files that are trivial to inspect and back up.
-- **No telemetry** — outbound requests go only to your configured services and the keyless metadata, subtitle, and indexer endpoints you use.
+- **No built-in torrent client** — delegates downloads cleanly to Transmission (JSON-RPC) or qBittorrent (WebUI API v2).
+- **No database server or message broker** — state lives in flat JSON and YAML files with `fsync` and rolling backups.
+- **No hardcoded piracy sites or telemetry** — outbound requests go only to your configured services, metadata/subtitle providers, and user-supplied Torznab/RSS/JSON indexers.
 
 ---
 
@@ -200,12 +200,14 @@ flowchart LR
 
 | Document | Contents |
 | --- | --- |
-| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | CLI flags, `FLINTARR_*` environment variables, `secrets.yml`, notifications, auth, companion APIs, systemd, and building from source |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | CLI flags, `FLINTARR_*` environment variables, `flintarr import`, `secrets.yml`, `indexers.yml`, notifications, auth, systemd, and building from source |
+| [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) | Companion `*arr` &amp; Seerr API matrices, Atrium/LunaSea/nzb360 setup, download clients, and storage backends |
 | [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md) | Nginx, Caddy, and Traefik configs, `--base-path` subpath hosting, forward-auth SSO, and security checklist |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Privilege boundaries, middleware pipeline, HTTP API contract, and cross-platform build layout |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Architectural milestones, design invariants, and resource budgets |
 | [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) | Release history, contribution guidelines, and vulnerability reporting |
 
-**Supported platforms:** Linux (`amd64`, `arm64`, `armv7`), macOS (`amd64`, `arm64`), Windows (`amd64`), and multi-arch Docker (`linux/amd64`, `linux/arm64`).
+**Supported platforms:** Linux (`amd64`, `arm64`, `armv7` — tarballs, `.deb`, `.rpm`), macOS (`amd64`, `arm64`), Windows (`amd64`), and multi-arch Docker (`linux/amd64`, `linux/arm64`).
 
 ---
 
@@ -217,7 +219,7 @@ Built alongside two other pure-Go self-hosted services designed for low-RAM host
 | --- | --- | --- | --- |
 | **[Tektifin](https://github.com/andreisugu/tektifin)** | Direct-play media server (Jellyfin alternative) | ~15 MiB | Local FS / WebDAV + SQLite |
 | **[Stainich](https://github.com/andreisugu/stainich)** | Photo &amp; video library (Immich alternative) | ~15–35 MiB | Local FS / WebDAV + SQLite |
-| **[Flintarr](https://github.com/andreisugu/flintarr)** | Sonarr + Radarr + Prowlarr + Bazarr + Seerr | ~15 MiB | Transmission + WebDAV (+ optional FlexGet) |
+| **[Flintarr](https://github.com/andreisugu/flintarr)** | Sonarr + Radarr + Prowlarr + Bazarr + Seerr | ~14 MiB | Transmission / qBit + LocalFS / WebDAV |
 
 ---
 

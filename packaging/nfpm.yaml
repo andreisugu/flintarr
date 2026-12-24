@@ -1,0 +1,57 @@
+# goreleaser/nfpm package definition for Flintarr .deb and .rpm artifacts.
+# NFPM_ARCH and NFPM_VERSION are supplied by the release workflow.
+
+name: flintarr
+arch: "${NFPM_ARCH}"
+platform: linux
+version: "${NFPM_VERSION}"
+section: net
+priority: optional
+maintainer: "Andrei Sugubete <andreisugu@gmail.com>"
+description: "Lightweight single-binary media manager and *arr compatibility suite"
+homepage: "https://github.com/andreisugu/flintarr"
+license: "AGPL-3.0-only"
+
+contents:
+  - src: build/flintarr
+    dst: /usr/local/bin/flintarr
+    file_info:
+      mode: 0755
+
+  - src: scripts/flexget-ctl
+    dst: /usr/local/bin/flexget-ctl
+    file_info:
+      mode: 0755
+
+  - src: examples/flintarr.service
+    dst: /lib/systemd/system/flintarr.service
+    file_info:
+      mode: 0644
+
+  - src: examples/watchlist.yml.example
+    dst: /etc/flexget/watchlist.yml.example
+    type: config|noreplace
+    file_info:
+      mode: 0644
+
+  - src: examples/secrets.yml.example
+    dst: /etc/flexget/secrets.yml.example
+    type: config|noreplace
+    file_info:
+      mode: 0600
+
+  - src: examples/indexers.yml.example
+    dst: /etc/flexget/indexers.yml.example
+    type: config|noreplace
+    file_info:
+      mode: 0600
+
+  - src: README.md
+    dst: /usr/share/doc/flintarr/README.md
+    file_info:
+      mode: 0644
+
+  - src: LICENSE
+    dst: /usr/share/doc/flintarr/LICENSE
+    file_info:
+      mode: 0644

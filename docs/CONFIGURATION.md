@@ -44,6 +44,24 @@ Run `flintarr -h` to print the same flag list directly from your installed binar
 
 ---
 
+## One-Shot Sonarr / Radarr Migration (`flintarr import`)
+
+Import existing libraries directly from live Sonarr v3 and/or Radarr v3 instances without overwriting existing Flintarr entries:
+
+```bash
+# Preview changes without modifying any files
+flintarr import \
+  --sonarr-url http://127.0.0.1:8989 --sonarr-api-key YOUR_SONARR_KEY \
+  --radarr-url http://127.0.0.1:7878 --radarr-api-key YOUR_RADARR_KEY \
+  --watchlist /etc/flexget/watchlist.yml \
+  --state /var/lib/flexget/flintarr-state.json \
+  --dry-run
+
+# Run for real (drop --dry-run)
+```
+
+---
+
 ## `secrets.yml`
 
 Keep `secrets.yml` owned by the service user with mode `0600`. Never commit a real secrets file.

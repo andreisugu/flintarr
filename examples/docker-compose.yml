@@ -13,7 +13,7 @@
 services:
   flintarr:
     # Prebuilt multi-arch image (linux/amd64, linux/arm64).
-    image: ghcr.io/andreisugu/flintarr:1.1.0
+    image: ghcr.io/andreisugu/flintarr:1.2.0
     # Or build from source instead:
     # build:
     #   context: ..
