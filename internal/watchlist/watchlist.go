@@ -44,6 +44,8 @@ type Series struct {
 	PathTemplate        string   `json:"path_template,omitempty"`
 	Folder              string   `json:"folder"`
 	ActiveSeason        int      `json:"active_season"`
+	SeasonOffset        int      `json:"season_offset,omitempty"`
+	EpisodeOffset       int      `json:"episode_offset,omitempty"`
 	AniListID           int      `json:"anilist_id,omitempty"`
 	TVMazeID            int      `json:"tvmaze_id,omitempty"`
 	IMDbID              string   `json:"imdb_id,omitempty"`
@@ -115,6 +117,26 @@ func ParseBeginWatermark(begin string) (season, episode int, ok bool) {
 		return s, e, true
 	}
 	return 0, 0, false
+}
+
+// ApplySceneOffset maps a canonical (season, episode) pair to the scene/release
+// numbering used when searching indexers for this series. Positive or negative
+// offsets are supported; positive input values are clamped to >= 1.
+func (s Series) ApplySceneOffset(season, episode int) (sceneSeason, sceneEpisode int) {
+	sceneSeason, sceneEpisode = season, episode
+	if season > 0 && s.SeasonOffset != 0 {
+		sceneSeason = season + s.SeasonOffset
+		if sceneSeason < 1 {
+			sceneSeason = 1
+		}
+	}
+	if episode > 0 && s.EpisodeOffset != 0 {
+		sceneEpisode = episode + s.EpisodeOffset
+		if sceneEpisode < 1 {
+			sceneEpisode = 1
+		}
+	}
+	return sceneSeason, sceneEpisode
 }
 
 func IsBeforeBegin(begin string, season, episode int) bool {
@@ -706,6 +728,12 @@ func parseSeriesSlice(items []any, kind Kind, routerMediaRoot string) []Series {
 					if as, ok := toInt(opts["active_season"]); ok && as >= 1 {
 						sr.ActiveSeason = as
 					}
+					if so, ok := toInt(opts["season_offset"]); ok {
+						sr.SeasonOffset = so
+					}
+					if eo, ok := toInt(opts["episode_offset"]); ok {
+						sr.EpisodeOffset = eo
+					}
 					if pt, ok := opts["path"].(string); ok && pt != "" {
 						sr.PathTemplate = pt
 						if folder := extractFolderFromPath(pt, kind); folder != "" {
@@ -851,6 +879,12 @@ func seriesSeqNode(list []Series, routerMediaRoot string) *yaml.Node {
 		}
 		if sr.IMDbID != "" {
 			addKV("imdb_id", &yaml.Node{Kind: yaml.ScalarNode, Value: sr.IMDbID})
+		}
+		if sr.SeasonOffset != 0 {
+			addKV("season_offset", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(sr.SeasonOffset)})
+		}
+		if sr.EpisodeOffset != 0 {
+			addKV("episode_offset", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(sr.EpisodeOffset)})
 		}
 		pt := sr.PathTemplate
 		if pt == "" && (sr.Folder != "" && sr.Folder != sr.Title || (sr.Kind == KindAnime && sr.ActiveSeason > 1)) {

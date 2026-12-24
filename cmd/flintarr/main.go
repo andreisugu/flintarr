@@ -17,6 +17,7 @@ import (
 	"github.com/andreisugu/flintarr/internal/config"
 	"github.com/andreisugu/flintarr/internal/downloader"
 	"github.com/andreisugu/flintarr/internal/flexget"
+	"github.com/andreisugu/flintarr/internal/importer"
 	"github.com/andreisugu/flintarr/internal/metadata"
 	"github.com/andreisugu/flintarr/internal/notify"
 	"github.com/andreisugu/flintarr/internal/search"
@@ -36,6 +37,9 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "import" {
+		os.Exit(runImportSubcommand(os.Args[2:]))
+	}
 	cfg := config.Default()
 	if err := config.ApplyEnv(&cfg, os.Getenv); err != nil {
 		log.Fatalf("invalid environment configuration: %v", err)
@@ -325,4 +329,57 @@ func main() {
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutCtx)
+}
+
+func runImportSubcommand(args []string) int {
+	cfg := config.Default()
+	_ = config.ApplyEnv(&cfg, os.Getenv)
+
+	fs := flag.NewFlagSet("flintarr import", flag.ContinueOnError)
+	var opts importer.Options
+	opts.WatchlistPath = cfg.WatchlistPath
+	opts.StatePath = cfg.StatePath
+	opts.RouterMediaRoot = cfg.RouterMediaRoot
+
+	fs.StringVar(&opts.SonarrURL, "sonarr-url", "", "Sonarr v3 base URL (e.g. http://127.0.0.1:8989)")
+	fs.StringVar(&opts.SonarrAPIKey, "sonarr-api-key", "", "Sonarr API key")
+	fs.StringVar(&opts.RadarrURL, "radarr-url", "", "Radarr v3 base URL (e.g. http://127.0.0.1:7878)")
+	fs.StringVar(&opts.RadarrAPIKey, "radarr-api-key", "", "Radarr API key")
+	fs.StringVar(&opts.WatchlistPath, "watchlist", opts.WatchlistPath, "Target Flintarr watchlist.yml path")
+	fs.StringVar(&opts.StatePath, "state", opts.StatePath, "Target Flintarr state JSON path")
+	fs.StringVar(&opts.RouterMediaRoot, "router-media", opts.RouterMediaRoot, "Media root path for watchlist path templates")
+	fs.BoolVar(&opts.DryRun, "dry-run", false, "Preview what would be imported without writing any files")
+
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	summary, err := importer.Run(ctx, opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "import failed: %v\n", err)
+		return 1
+	}
+	mode := "Imported"
+	if opts.DryRun {
+		mode = "Dry-run preview"
+	}
+	fmt.Printf("%s:\n", mode)
+	if opts.SonarrURL != "" {
+		fmt.Printf("  Sonarr series: fetched=%d added=%d skipped=%d -> %s\n",
+			summary.SeriesFetched, summary.SeriesAdded, summary.SeriesSkipped, opts.WatchlistPath)
+	}
+	if opts.RadarrURL != "" {
+		fmt.Printf("  Radarr movies: fetched=%d added=%d skipped=%d -> %s\n",
+			summary.MoviesFetched, summary.MoviesAdded, summary.MoviesSkipped, opts.StatePath)
+	}
+	for _, w := range summary.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
+	return 0
 }

@@ -1008,6 +1008,8 @@ type updateSeriesReq struct {
 	MustNotContain    *[]string `json:"must_not_contain"`
 	Folder            *string   `json:"folder"`
 	ActiveSeason      *int      `json:"active_season"`
+	SeasonOffset      *int      `json:"season_offset"`
+	EpisodeOffset     *int      `json:"episode_offset"`
 }
 
 func (s *Server) handleUpdateSeries(w http.ResponseWriter, r *http.Request) {
@@ -1077,6 +1079,12 @@ func (s *Server) handleUpdateSeries(w http.ResponseWriter, r *http.Request) {
 				}
 				if req.MustNotContain != nil {
 					sr.MustNotContain = cleanStrings(*req.MustNotContain)
+				}
+				if req.SeasonOffset != nil {
+					sr.SeasonOffset = *req.SeasonOffset
+				}
+				if req.EpisodeOffset != nil {
+					sr.EpisodeOffset = *req.EpisodeOffset
 				}
 				pathDirty := false
 				if req.Folder != nil && strings.TrimSpace(*req.Folder) != "" {
@@ -1820,9 +1828,10 @@ func (s *Server) buildWanted(wl watchlist.Watchlist, metaMap map[string]*metadat
 				continue
 			}
 			dd, _ := s.store.DownloadDir(sr, ep.Season)
-			sq := fmt.Sprintf("%s S%02dE%02d", sr.Title, ep.Season, ep.Number)
+			qSeason, qEp := sr.ApplySceneOffset(ep.Season, ep.Number)
+			sq := fmt.Sprintf("%s S%02dE%02d", sr.Title, qSeason, qEp)
 			if sr.Kind == watchlist.KindAnime {
-				sq = fmt.Sprintf("%s %02d 1080p", stem, ep.Number)
+				sq = fmt.Sprintf("%s %02d 1080p", stem, qEp)
 			}
 			missing = append(missing, WantedItem{
 				SeriesID:      sr.ID,
@@ -1855,9 +1864,10 @@ func (s *Server) buildWanted(wl watchlist.Watchlist, metaMap map[string]*metadat
 					continue
 				}
 				dd, _ := s.store.DownloadDir(sr, f.Season)
-				sq := fmt.Sprintf("%s S%02dE%02d %s", sr.Title, f.Season, f.Episode, targetQ)
+				qSeason, qEp := sr.ApplySceneOffset(f.Season, f.Episode)
+				sq := fmt.Sprintf("%s S%02dE%02d %s", sr.Title, qSeason, qEp, targetQ)
 				if sr.Kind == watchlist.KindAnime {
-					sq = fmt.Sprintf("%s %02d %s", stem, f.Episode, targetQ)
+					sq = fmt.Sprintf("%s %02d %s", stem, qEp, targetQ)
 				}
 				cq := f.Quality
 				if cq == "" {
@@ -2538,6 +2548,8 @@ func (s *Server) handleBlocklistRetry(w http.ResponseWriter, r *http.Request) {
 				if sm, ok := s.meta.Get(sr.ID); ok && sm != nil && sm.IMDbID != "" {
 					imdb = sm.IMDbID
 				}
+				qSeason, qEp := sr.ApplySceneOffset(season, ep)
+				season, ep = qSeason, qEp
 				if sr.Kind == watchlist.KindAnime {
 					stem := sr.Title
 					if len(sr.AlternateNames) > 0 {

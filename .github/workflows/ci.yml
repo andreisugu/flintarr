@@ -80,6 +80,76 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Footprint & startup budget gate
+        run: |
+          set -euo pipefail
+          bin="/tmp/flintarr_linux_amd64"
+          limit_bytes=15728640
+          size_bytes="$(stat -c%s "$bin")"
+          size_mib="$(awk -v bytes="$size_bytes" 'BEGIN { printf "%.2f", bytes / 1048576 }')"
+          echo "stripped static linux/amd64 binary size: ${size_mib} MiB (${size_bytes} bytes)"
+          if [ "$size_bytes" -gt "$limit_bytes" ]; then
+            echo "::error::${bin} is ${size_mib} MiB (${size_bytes} bytes), exceeding the 15 MiB (${limit_bytes} bytes) budget"
+            exit 1
+          fi
+
+          tmp="$(mktemp -d)"
+          trap 'if [ -n "${flintarr_pid:-}" ] && kill -0 "$flintarr_pid" 2>/dev/null; then kill "$flintarr_pid" 2>/dev/null || true; wait "$flintarr_pid" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/media/Anime" "$tmp/media/Shows" "$tmp/media/Movies"
+          printf 'anime_feeds: []\nshow_feeds: []\nanime: []\nshows: []\n' > "$tmp/watchlist.yml"
+          : > "$tmp/secrets.yml"
+
+          port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+          start_ms="$(date +%s%3N)"
+          "$bin" \
+            --listen "127.0.0.1:${port}" \
+            --watchlist "$tmp/watchlist.yml" \
+            --secrets "$tmp/secrets.yml" \
+            --cache "$tmp/cache.json" \
+            --state "$tmp/state.json" \
+            --media-mount "$tmp/media" \
+            --router-media "$tmp/media" \
+            --flexget-ctl /bin/true \
+            >"$tmp/flintarr.log" 2>&1 &
+          flintarr_pid=$!
+
+          elapsed_ms=""
+          while :; do
+            now_ms="$(date +%s%3N)"
+            if [ $((now_ms - start_ms)) -gt 2000 ]; then
+              echo "::error::cold startup did not become healthy within 2000 ms"
+              cat "$tmp/flintarr.log" || true
+              exit 1
+            fi
+            code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 1 "http://127.0.0.1:${port}/api/health" 2>/dev/null || true)"
+            if [ "$code" = "200" ]; then
+              elapsed_ms="$(( $(date +%s%3N) - start_ms ))"
+              break
+            fi
+            if [ -n "$code" ] && [ "$code" != "000" ]; then
+              echo "::error::/api/health returned HTTP ${code} during cold startup"
+              cat "$tmp/flintarr.log" || true
+              exit 1
+            fi
+            if ! kill -0 "$flintarr_pid" 2>/dev/null; then
+              echo "::error::flintarr exited before becoming healthy"
+              cat "$tmp/flintarr.log" || true
+              exit 1
+            fi
+            sleep 0.01
+          done
+          echo "cold startup latency: ${elapsed_ms} ms"
+          if [ "$elapsed_ms" -gt 500 ]; then
+            echo "::error::cold startup latency ${elapsed_ms} ms exceeds 500 ms budget"
+            cat "$tmp/flintarr.log" || true
+            exit 1
+          fi
+          kill "$flintarr_pid" 2>/dev/null || true
+          wait "$flintarr_pid" 2>/dev/null || true
+          flintarr_pid=""
+
+          go test -v -count=1 -run TestSyntheticLibraryFootprintBudget ./internal/server
+
       - uses: actions/setup-node@v4
         with:
           node-version: "20"

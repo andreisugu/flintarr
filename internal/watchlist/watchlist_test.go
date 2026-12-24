@@ -101,3 +101,42 @@ func TestValidateTargetDirBlocksEscape(t *testing.T) {
 		t.Fatal("expected traversal to be rejected")
 	}
 }
+
+func TestSeriesSceneOffsetsRoundTrip(t *testing.T) {
+	wl := Watchlist{
+		Anime: []Series{{
+			ID:                "anime-cour-test",
+			Title:             "Cour Anime",
+			Kind:              KindAnime,
+			Monitored:         true,
+			MonitorNewSeasons: true,
+			Folder:            "Cour Anime",
+			ActiveSeason:      2,
+			SeasonOffset:      -1,
+			EpisodeOffset:     12,
+		}},
+	}
+	raw, err := MarshalYAML(wl, "/mnt/media")
+	if err != nil {
+		t.Fatalf("MarshalYAML: %v", err)
+	}
+	parsed, err := ParseYAML(raw, "/mnt/media")
+	if err != nil {
+		t.Fatalf("ParseYAML: %v", err)
+	}
+	if len(parsed.Anime) != 1 {
+		t.Fatalf("expected 1 anime, got %d", len(parsed.Anime))
+	}
+	sr := parsed.Anime[0]
+	if sr.SeasonOffset != -1 || sr.EpisodeOffset != 12 {
+		t.Fatalf("offsets lost on round-trip: season=%d ep=%d", sr.SeasonOffset, sr.EpisodeOffset)
+	}
+	ss, se := sr.ApplySceneOffset(2, 3)
+	if ss != 1 || se != 15 {
+		t.Fatalf("ApplySceneOffset(2, 3) = (%d, %d), want (1, 15)", ss, se)
+	}
+	ss, se = sr.ApplySceneOffset(1, 1)
+	if ss != 1 || se != 13 {
+		t.Fatalf("ApplySceneOffset(1, 1) = (%d, %d), want (1, 13)", ss, se)
+	}
+}

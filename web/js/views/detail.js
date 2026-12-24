@@ -613,6 +613,14 @@ export async function renderDetail(root, seriesId) {
               <label>Must Not Contain</label>
               <input class="input mono" id="ed-mustnot" value="${esc((s.must_not_contain || []).join(', '))}" placeholder="e.g. Dub, Hardsub" />
             </div>
+            <div class="field">
+              <label>Season Offset <span class="muted" style="font-weight:400">(scene numbering shift)</span></label>
+              <input class="input mono" id="ed-season-offset" type="number" value="${s.season_offset || 0}" placeholder="0" />
+            </div>
+            <div class="field">
+              <label>Episode Offset <span class="muted" style="font-weight:400">(e.g. +12 for split cours)</span></label>
+              <input class="input mono" id="ed-ep-offset" type="number" value="${s.episode_offset || 0}" placeholder="0" />
+            </div>
             <div class="field full">
               <label>Alternate Names / Romaji Aliases (one per line)</label>
               <textarea class="textarea" id="ed-aliases">${esc((s.alternate_names || []).join('\n'))}</textarea>
@@ -650,6 +658,8 @@ export async function renderDetail(root, seriesId) {
           tags: splitList(modal.querySelector('#ed-tags').value),
           must_contain: splitList(modal.querySelector('#ed-must').value),
           must_not_contain: splitList(modal.querySelector('#ed-mustnot').value),
+          season_offset: Number(modal.querySelector('#ed-season-offset').value) || 0,
+          episode_offset: Number(modal.querySelector('#ed-ep-offset').value) || 0,
           alternate_names: splitList(modal.querySelector('#ed-aliases').value),
         };
         const snIn = modal.querySelector('#ed-season');
