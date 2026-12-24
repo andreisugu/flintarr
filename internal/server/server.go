@@ -26,6 +26,7 @@ import (
 	"github.com/andreisugu/flintarr/internal/downloader"
 	"github.com/andreisugu/flintarr/internal/flexget"
 	"github.com/andreisugu/flintarr/internal/library"
+	"github.com/andreisugu/flintarr/internal/lists"
 	"github.com/andreisugu/flintarr/internal/mediaserver"
 	"github.com/andreisugu/flintarr/internal/metadata"
 	"github.com/andreisugu/flintarr/internal/notify"
@@ -52,6 +53,7 @@ type Server struct {
 	fg                 *flexget.Runner
 	envNotifier        *notify.Notifier
 	mediaServerClient  *mediaserver.Client
+	listsClient        *lists.Client
 	mediaMountRoot     string
 	rescanWebhookURL   string
 	transmissionWebURL string
@@ -171,6 +173,7 @@ func New(deps Dependencies) *Server {
 		fg:                 deps.Flexget,
 		envNotifier:        deps.Notifier,
 		mediaServerClient:  mediaserver.New(),
+		listsClient:        lists.New(),
 		mediaMountRoot:     deps.MediaMountRoot,
 		rescanWebhookURL:   strings.TrimSpace(deps.RescanWebhookURL),
 		transmissionWebURL: strings.TrimSpace(deps.TransmissionWebURL),
@@ -334,6 +337,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/indexers/torznab/test", s.handleTestTorznab)
 	s.mux.HandleFunc("POST /api/indexers/breaker/reset", s.handleResetBreaker)
 	s.mux.HandleFunc("POST /api/media-servers/test", s.handleTestMediaServer)
+	s.mux.HandleFunc("GET /api/scoring/presets", s.handleScoringPresets)
+	s.mux.HandleFunc("POST /api/scoring/presets/{id}/apply", s.handleApplyScoringPreset)
+	s.mux.HandleFunc("POST /api/lists/sync", s.handleSyncImportLists)
 	s.mux.HandleFunc("PUT /api/feeds", s.handleUpdateFeeds)
 	s.mux.HandleFunc("POST /api/sandbox", s.handleSandbox)
 	s.mux.HandleFunc("GET /api/backup", s.handleBackup)
@@ -2071,6 +2077,11 @@ func (s *Server) handleICS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDiscover(w http.ResponseWriter, r *http.Request) {
 	rawKind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	switch rawKind {
+	case "book", "books", "comic", "comics", "manga", "music":
+		s.handleCatalogDiscover(w, r, rawKind, q)
+		return
+	}
 	if rawKind == "movie" || rawKind == "movies" {
 		if q == "" {
 			writeJSON(w, http.StatusOK, map[string]any{"results": []any{}})
@@ -3129,6 +3140,10 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	if rootFolders == nil {
 		rootFolders = []state.RootFolder{}
 	}
+	importLists := snap.ImportLists
+	if importLists == nil {
+		importLists = []lists.ImportListConfig{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"api_key":                 s.activeAPIKey(),
 		"api_key_overridden":      s.apiKeyOverride != "",
@@ -3138,9 +3153,11 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"breaker":                 s.searcher.BreakerSnapshot(),
 		"scoring":                 snap.Scoring,
 		"profiles":                snap.Profiles,
+		"presets":                 scoring.BuiltinPresets(),
 		"notify":                  notifyView,
 		"media_servers":           mediaServerViews,
 		"root_folders":            rootFolders,
+		"import_lists":            importLists,
 		"media_root":              s.arrMediaRoot(),
 		"auto_clean_completed":    snap.AutoCleanCompleted,
 		"auto_organize_completed": snap.AutoOrganizeCompleted,
@@ -3168,15 +3185,16 @@ func (s *Server) handleRegenerateAPIKey(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Indexers              map[string]bool        `json:"indexers"`
-		CustomIndexers        *[]customIndexerUpdReq `json:"custom_indexers"`
-		MediaServers          *[]mediaServerUpdReq   `json:"media_servers"`
-		RootFolders           *[]state.RootFolder    `json:"root_folders"`
-		Scoring               *state.ScoringConfig   `json:"scoring"`
-		Profiles              []state.QualityProfile `json:"profiles"`
-		Notify                *notifyUpdateReq       `json:"notify"`
-		AutoCleanCompleted    *bool                  `json:"auto_clean_completed"`
-		AutoOrganizeCompleted *bool                  `json:"auto_organize_completed"`
+		Indexers              map[string]bool           `json:"indexers"`
+		CustomIndexers        *[]customIndexerUpdReq    `json:"custom_indexers"`
+		MediaServers          *[]mediaServerUpdReq      `json:"media_servers"`
+		RootFolders           *[]state.RootFolder       `json:"root_folders"`
+		ImportLists           *[]lists.ImportListConfig `json:"import_lists"`
+		Scoring               *state.ScoringConfig      `json:"scoring"`
+		Profiles              []state.QualityProfile    `json:"profiles"`
+		Notify                *notifyUpdateReq          `json:"notify"`
+		AutoCleanCompleted    *bool                     `json:"auto_clean_completed"`
+		AutoOrganizeCompleted *bool                     `json:"auto_organize_completed"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON payload")
@@ -3218,6 +3236,17 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if _, err := cleanRootPath(rf.Path); err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+	}
+	if req.ImportLists != nil {
+		for _, il := range *req.ImportLists {
+			t := strings.ToLower(strings.TrimSpace(il.Type))
+			switch t {
+			case "anilist", "rss_movies", "rss_shows":
+			default:
+				writeErr(w, http.StatusBadRequest, "import_lists[].type must be one of: anilist, rss_movies, rss_shows")
 				return
 			}
 		}
@@ -3270,6 +3299,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				switch typ {
 				case "", "torznab":
 					typ = "torznab"
+				case "newznab":
+					typ = "newznab"
 				case "rss":
 					typ = "rss"
 				default:
@@ -3403,6 +3434,70 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			d.RootFolders = next
 		}
+		if req.ImportLists != nil {
+			existingByID := make(map[string]lists.ImportListConfig, len(d.ImportLists))
+			for _, ex := range d.ImportLists {
+				existingByID[ex.ID] = ex
+			}
+			next := make([]lists.ImportListConfig, 0, len(*req.ImportLists))
+			seenIDs := map[string]bool{}
+			for i, in := range *req.ImportLists {
+				typ := strings.ToLower(strings.TrimSpace(in.Type))
+				user := strings.TrimSpace(in.Username)
+				u := strings.TrimSpace(in.URL)
+				if typ == "anilist" && user == "" {
+					continue
+				}
+				if typ != "anilist" && u == "" {
+					continue
+				}
+				name := strings.TrimSpace(in.Name)
+				if name == "" {
+					if typ == "anilist" {
+						name = "AniList: " + user
+					} else {
+						name = fmt.Sprintf("Import List %d", i+1)
+					}
+				}
+				id := strings.TrimSpace(in.ID)
+				if id == "" {
+					id = "list-" + sanitizeIndexerID(name)
+				}
+				if seenIDs[id] {
+					id = fmt.Sprintf("%s-%d", id, i+1)
+				}
+				seenIDs[id] = true
+				mt := strings.ToLower(strings.TrimSpace(in.MediaType))
+				if mt == "" {
+					switch typ {
+					case "anilist":
+						mt = "anime"
+					case "rss_movies":
+						mt = "movie"
+					case "rss_shows":
+						mt = "shows"
+					}
+				}
+				lastSynced := in.LastSyncedAt
+				if prev, ok := existingByID[id]; ok && lastSynced.IsZero() {
+					lastSynced = prev.LastSyncedAt
+				}
+				next = append(next, lists.ImportListConfig{
+					ID:           id,
+					Name:         name,
+					Type:         typ,
+					Username:     user,
+					Status:       strings.ToUpper(strings.TrimSpace(in.Status)),
+					URL:          u,
+					MediaType:    mt,
+					Quality:      strings.TrimSpace(in.Quality),
+					AutoMonitor:  in.AutoMonitor,
+					Enabled:      in.Enabled,
+					LastSyncedAt: lastSynced,
+				})
+			}
+			d.ImportLists = next
+		}
 		return nil
 	})
 	if err != nil {
@@ -3416,6 +3511,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"profiles":                updated.Profiles,
 		"media_servers":           mediaServerRedactedViews(updated.MediaServers),
 		"root_folders":            updated.RootFolders,
+		"import_lists":            updated.ImportLists,
 		"auto_clean_completed":    updated.AutoCleanCompleted,
 		"auto_organize_completed": updated.AutoOrganizeCompleted,
 	})
@@ -3712,7 +3808,19 @@ func fetchTorrentOrMagnet(ctx context.Context, rawURL string) (magnet string, to
 		}
 		return "", raw, fn, nil
 	}
-	return "", nil, "", fmt.Errorf("response from %s is not a valid .torrent file or magnet link", search.RedactURLSecrets(rawURL))
+	headLen := len(trimmed)
+	if headLen > 512 {
+		headLen = 512
+	}
+	isNZB := strings.Contains(ct, "x-nzb") || bytes.Contains(bytes.ToLower(trimmed[:headLen]), []byte("<nzb"))
+	if isNZB {
+		fn := path.Base(resp.Request.URL.Path)
+		if fn == "" || fn == "." || fn == "/" || !strings.HasSuffix(strings.ToLower(fn), ".nzb") {
+			fn = "release.nzb"
+		}
+		return "", raw, fn, nil
+	}
+	return "", nil, "", fmt.Errorf("response from %s is not a valid .torrent/.nzb file or magnet link", search.RedactURLSecrets(rawURL))
 }
 
 func (s *Server) handleTestIndexers(w http.ResponseWriter, r *http.Request) {
@@ -3985,6 +4093,9 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 			}
 			if incoming.RootFolders == nil {
 				incoming.RootFolders = []state.RootFolder{}
+			}
+			if incoming.ImportLists == nil {
+				incoming.ImportLists = []lists.ImportListConfig{}
 			}
 			*d = incoming
 			return nil

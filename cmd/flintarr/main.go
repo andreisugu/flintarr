@@ -71,7 +71,7 @@ func main() {
 	flag.StringVar(&cfg.StorageMode, "storage-mode", cfg.StorageMode, "Media storage backend: auto | webdav | local")
 	flag.BoolVar(&cfg.UseHardlinks, "hardlinks", cfg.UseHardlinks, "Use hardlinks (with atomic copy fallback on EXDEV) when organizing on local storage")
 	flag.StringVar(&cfg.DownloadPathMap, "download-path-map", cfg.DownloadPathMap, "Optional comma-separated remote=local path prefix mappings for Docker download clients")
-	flag.StringVar(&cfg.Downloader, "downloader", cfg.Downloader, "Download client backend: auto | transmission | qbittorrent")
+	flag.StringVar(&cfg.Downloader, "downloader", cfg.Downloader, "Download client backend: auto | transmission | qbittorrent | sabnzbd | nzbget")
 	flag.StringVar(&cfg.IndexersPath, "indexers", cfg.IndexersPath, "Optional path to YAML file defining user-configured indexers (Torznab/RSS/JSON)")
 	flag.Parse()
 
@@ -98,9 +98,9 @@ func main() {
 	}
 	cfg.Downloader = strings.ToLower(strings.TrimSpace(cfg.Downloader))
 	switch cfg.Downloader {
-	case "", "auto", "transmission", "qbittorrent":
+	case "", "auto", "transmission", "qbittorrent", "sabnzbd", "nzbget":
 	default:
-		log.Fatalf("invalid downloader %q: must be one of \"auto\", \"transmission\", \"qbittorrent\"", cfg.Downloader)
+		log.Fatalf("invalid downloader %q: must be one of \"auto\", \"transmission\", \"qbittorrent\", \"sabnzbd\", \"nzbget\"", cfg.Downloader)
 	}
 	// Inbound/rescan webhook secret; kept separate from the notify secret below.
 	webhookSecret := cfg.WebhookSecret
@@ -120,12 +120,32 @@ func main() {
 		if strings.TrimSpace(sec.QBittorrent.URL) != "" {
 			qbitClient = downloader.NewQBittorrent(sec.QBittorrent.URL, sec.QBittorrent.User, sec.QBittorrent.Pass)
 		}
+		var sabClient *downloader.SABnzbd
+		if strings.TrimSpace(sec.SABnzbd.URL) != "" {
+			sabClient = downloader.NewSABnzbd(sec.SABnzbd.URL, sec.SABnzbd.APIKey)
+		}
+		var nzbClient *downloader.NZBGet
+		if strings.TrimSpace(sec.NZBGet.URL) != "" {
+			nzbClient = downloader.NewNZBGet(sec.NZBGet.URL, sec.NZBGet.User, sec.NZBGet.Pass)
+		}
 		switch cfg.Downloader {
 		case "qbittorrent":
 			if qbitClient != nil {
 				dlClient = qbitClient
 			} else {
 				log.Printf("warning: --downloader=qbittorrent requested but secrets.yml has no qbittorrent.url")
+			}
+		case "sabnzbd":
+			if sabClient != nil {
+				dlClient = sabClient
+			} else {
+				log.Printf("warning: --downloader=sabnzbd requested but secrets.yml has no sabnzbd.url")
+			}
+		case "nzbget":
+			if nzbClient != nil {
+				dlClient = nzbClient
+			} else {
+				log.Printf("warning: --downloader=nzbget requested but secrets.yml has no nzbget.url")
 			}
 		case "transmission":
 			if txClient != nil {
@@ -138,6 +158,10 @@ func main() {
 				dlClient = downloader.NewTransmission(txClient)
 			} else if qbitClient != nil {
 				dlClient = qbitClient
+			} else if sabClient != nil {
+				dlClient = sabClient
+			} else if nzbClient != nil {
+				dlClient = nzbClient
 			}
 		}
 		if sec.WebDAV.URL != "" {
@@ -263,6 +287,14 @@ func main() {
 						log.Printf("wanted movie check: checked=%d grabbed=%d errors=%d", checked, len(grabbed), len(errs))
 					}
 					wcancel()
+				}
+				if ctx.Err() == nil {
+					lctx, lcancel := context.WithTimeout(ctx, 45*time.Second)
+					added, skipped, lerrs := srv.SyncImportLists(lctx, "")
+					if added > 0 || len(lerrs) > 0 {
+						log.Printf("import lists sync: added=%d skipped=%d errors=%d", added, skipped, len(lerrs))
+					}
+					lcancel()
 				}
 			}
 		}

@@ -9,7 +9,7 @@
   <h1>Flintarr</h1>
 
   <p>
-    <strong>A single-binary media automation server for TV, anime, and movies.</strong><br>
+    <strong>A single-binary media automation server for TV, anime, movies, books, comics, and music.</strong><br>
     Replaces Sonarr, Radarr, Prowlarr, Bazarr, and Seerr in ~15 MiB of RAM — with an embedded PWA and native <code>*arr</code> API compatibility.
   </p>
 
@@ -59,22 +59,24 @@ Running a traditional `*arr` stack typically requires five separate runtimes, a 
 
 ## Capabilities
 
-### Unified TV, Anime &amp; Movie Library
-- **Release Calendar &amp; `.ics` Feed:** Week and month calendars merging AniList, TVMaze, and TheXEM metadata with live disk and Transmission state.
-- **Granular TV &amp; Anime Monitoring:** Season Pass presets (`future`, `current`, `all`, `none`), per-episode toggles, bulk edits, quality profiles, and new-season/ended lifecycle alerts.
+### Unified Multi-Media Library
+- **Release Calendar &amp; `.ics` Feed:** Week and month calendars merging AniList, TVMaze, and TheXEM metadata with live disk and downloader state.
+- **Granular TV &amp; Anime Monitoring:** Season Pass presets (`future`, `current`, `all`, `none`), per-episode toggles, bulk edits, quality profiles, per-series season/episode offsets, and new-season/ended lifecycle alerts.
 - **First-Class Movie Management:** Radarr-style poster grid, detail pages, existing-library disk import, minimum availability (`announced`, `in_cinemas`, `released`), quality cutoff upgrades, and bulk editing.
+- **Books, Comics &amp; Music + Multi-Root Folders:** Built-in `Books`, `Comics`, and `Music` libraries with keyless OpenLibrary, AniList Manga, and MusicBrainz metadata lookup, plus multiple root folders (`root_folders`) exposed to the UI and `*arr` `/rootfolder` APIs.
 
 ### Keyless Discovery, Search &amp; Scoring
-- **Discover Feeds:** Browse airing/upcoming/trending anime, popular TV, and movies with `In Library` badges and one-click add.
-- **Protocol-Only Indexer Engine (Torznab, RSS &amp; JSON):** Bring your own Torznab (Prowlarr, Jackett, private trackers), generic Torrent RSS, or declarative JSON endpoints via `--indexers` (`indexers.yml`) or **Settings → Indexers**, with per-indexer circuit breakers, server-side `.torrent` byte uploads, and relevance filtering (wrong-episode, batch-pack, and wrong-year protection while allowing re-release editions).
-- **TRaSH-Style Custom Formats &amp; Size-Aware Ranking:** Weighted scoring profiles that prefer compact sub-1 GiB 1080p HEVC/x265 episodes over bloated rips without missing releases when nothing smaller exists, plus one-click **Blocklist &amp; Retry**.
+- **Discover &amp; Watchlist Import Lists:** Browse airing/upcoming/trending anime, popular TV, and movies with `In Library` badges, and auto-sync public AniList profiles or RSS/Atom watchlists (Letterboxd, Trakt, IMDb).
+- **Protocol-Only Indexer Engine (Torznab, Newznab, RSS &amp; JSON):** Bring your own Torznab/Newznab (Prowlarr, Jackett, private trackers, Usenet), generic RSS, or declarative JSON endpoints via `--indexers` (`indexers.yml`) or **Settings → Indexers**, with per-indexer circuit breakers, server-side `.torrent`/`.nzb` byte uploads, and relevance filtering.
+- **TRaSH-Inspired Quality Presets &amp; Size-Aware Ranking:** One-click profile &amp; custom-format bundles (Compact 1080p HEVC `< 1 GB`, Anime Dual-Audio, TV WEB-DL, Movies BluRay, 4K UHD HDR/DV), plus one-click **Blocklist &amp; Retry**.
 
-### Automated Organization &amp; Subtitles
-- **Sonarr/Radarr Naming, LocalFS Hardlinks &amp; Flattening:** Confined WebDAV `MOVE` or native `LocalFS` hardlinks (with `EXDEV` atomic-copy fallback so active seeds stay intact), flattening nested multi-file movie torrent directories, and pruning leftover `.txt`/`Sample` junk folders once seeding stops.
-- **Keyless Subtitles:** Search and download OpenSubtitles v3 `.srt` sidecars directly beside your media over WebDAV with configurable language priority and automatic disk sidecar detection.
+### Automated Organization, Media Servers &amp; Subtitles
+- **Sonarr/Radarr Naming, LocalFS Hardlinks &amp; Flattening:** Confined WebDAV `MOVE` or native `LocalFS` hardlinks (with `EXDEV` atomic-copy fallback so active seeds stay intact), flattening nested multi-file movie directories, and pruning leftover junk folders once seeding stops.
+- **Native Jellyfin, Emby &amp; Plex Refreshes:** Real-time item-scoped library refresh notifications on organize, rename, and download completion with live connectivity testing in **Settings → System**.
+- **Keyless Subtitles:** Search and download OpenSubtitles v3 `.srt` sidecars directly beside your media with configurable language priority and automatic disk sidecar detection.
 
 ### Self-Hoster Ergonomics
-- **Embedded PWA:** Responsive Dark / Light / System UI with a `Ctrl+K` / `/` quick-jump command palette and live Transmission or qBittorrent queue with Turtle Mode.
+- **Embedded PWA:** Responsive Dark / Light / System UI with a `Ctrl+K` / `/` quick-jump command palette and live **Transmission**, **qBittorrent** (4.x/5.x), **SABnzbd**, or **NZBGet** queue with Turtle Mode / speed throttling.
 - **Operations &amp; Security:** Subpath hosting (`--base-path`), opt-in `header` (forward-auth) and `token` auth, HMAC-SHA256 signed webhooks, `ntfy` / Discord / generic JSON webhook / Apprise alerts, opt-in Prometheus `/metrics`, and redacted JSON backup export/restore.
 
 ---
@@ -89,7 +91,7 @@ Connect mobile controllers and dashboards such as **Atrium**, **LunaSea**, **nzb
 | --- | --- | --- |
 | **Sonarr** (`v3/v4`) | `http://<host>:8989/sonarr` | Series &amp; episodes CRUD, lookup, calendar, wanted/cutoff, queue, interactive search &amp; grab, bulk editor, Season Pass, quality profiles &amp; custom formats, commands |
 | **Radarr** (`v3/v5`) | `http://<host>:8989/radarr` | Movies &amp; files CRUD, lookup, calendar, wanted/cutoff, queue, interactive search &amp; grab, bulk editor, quality profiles &amp; custom formats, commands |
-| **Prowlarr** (`v1` + Torznab) | `http://<host>:8989/prowlarr` | All 8 indexers, enable/disable toggles, live health tests, category tree, stats, central search &amp; grab, plus Torznab XML at `/prowlarr/all/api` |
+| **Prowlarr** (`v1` + Torznab) | `http://<host>:8989/prowlarr` | Configured Torznab/Newznab/RSS/JSON indexers, enable/disable toggles, live health tests, category tree, stats, central search &amp; grab, plus Torznab XML at `/prowlarr/all/api` |
 | **Bazarr** (`v1`) | `http://<host>:8989/bazarr` | Missing subtitle badges, series/episode/movie lists, wanted &amp; history, live keyless subtitle search, WebDAV download &amp; delete |
 | **Seerr / Jellyseerr** (`v1`) | `http://<host>:8989/seerr` | Keyless trending/discover/search feeds, poster image proxy, request tracking, and one-tap movie/TV/anime requests |
 
@@ -127,8 +129,8 @@ curl -fsS http://127.0.0.1:8989/api/health
 Prebuilt archives with SHA-256 checksums are published on [GitHub Releases](https://github.com/andreisugu/flintarr/releases/latest):
 
 ```bash
-# Replace VERSION with the latest release tag (e.g. v1.1.0)
-VERSION=v1.1.0
+# Replace VERSION with the latest release tag (e.g. v1.3.0)
+VERSION=v1.3.0
 curl -fLO "https://github.com/andreisugu/flintarr/releases/download/${VERSION}/flintarr_${VERSION}_linux_amd64.tar.gz"
 curl -fLO "https://github.com/andreisugu/flintarr/releases/download/${VERSION}/SHA256SUMS.txt"
 sha256sum --ignore-missing -c SHA256SUMS.txt
@@ -175,9 +177,9 @@ flowchart LR
     ST[("watchlist.yml<br/>state.json")]
     FG["FlexGet Timer<br/>(optional RSS runner)"]
   end
-  TR["Transmission / qBittorrent"]
+  TR["Transmission · qBittorrent<br/>SABnzbd · NZBGet"]
   DAV["LocalFS Hardlinks<br/>or WebDAV Share"]
-  EXT["Metadata, Subtitles<br/>&amp; User Indexers"]
+  EXT["Metadata, Subtitles, Media Servers<br/>&amp; User Indexers"]
 
   UI -->|REST| FA
   APPS -->|"X-Api-Key (/sonarr /radarr /prowlarr /bazarr /seerr)"| FA
@@ -190,9 +192,9 @@ flowchart LR
 ```
 
 ### Design Boundaries
-- **No built-in torrent client** — delegates downloads cleanly to Transmission (JSON-RPC) or qBittorrent (WebUI API v2).
+- **No built-in torrent or Usenet engine** — delegates downloads cleanly to Transmission (JSON-RPC), qBittorrent (WebUI API v2), SABnzbd, or NZBGet.
 - **No database server or message broker** — state lives in flat JSON and YAML files with `fsync` and rolling backups.
-- **No hardcoded piracy sites or telemetry** — outbound requests go only to your configured services, metadata/subtitle providers, and user-supplied Torznab/RSS/JSON indexers.
+- **No hardcoded piracy sites or telemetry** — outbound requests go only to your configured services, metadata/subtitle providers, and user-supplied Torznab/Newznab/RSS/JSON indexers.
 
 ---
 
@@ -219,7 +221,7 @@ Built alongside two other pure-Go self-hosted services designed for low-RAM host
 | --- | --- | --- | --- |
 | **[Tektifin](https://github.com/andreisugu/tektifin)** | Direct-play media server (Jellyfin alternative) | ~15 MiB | Local FS / WebDAV + SQLite |
 | **[Stainich](https://github.com/andreisugu/stainich)** | Photo &amp; video library (Immich alternative) | ~15–35 MiB | Local FS / WebDAV + SQLite |
-| **[Flintarr](https://github.com/andreisugu/flintarr)** | Sonarr + Radarr + Prowlarr + Bazarr + Seerr | ~14 MiB | Transmission / qBit + LocalFS / WebDAV |
+| **[Flintarr](https://github.com/andreisugu/flintarr)** | Sonarr + Radarr + Prowlarr + Bazarr + Seerr | ~14 MiB | Transmission / qBit / SABnzbd / NZBGet + LocalFS / WebDAV |
 
 ---
 

@@ -93,4 +93,6 @@ func (a *TransmissionAdapter) Action(ctx context.Context, id int, action string)
 var (
 	_ Client = (*TransmissionAdapter)(nil)
 	_ Client = (*QBittorrent)(nil)
+	_ Client = (*SABnzbd)(nil)
+	_ Client = (*NZBGet)(nil)
 )

@@ -16,14 +16,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// IndexerConfig defines a user-configured torrent indexer using one of
-// Flintarr's generic protocol adapters: "torznab", "rss", or "json".
+// IndexerConfig defines a user-configured indexer using one of Flintarr's
+// generic protocol adapters: "torznab", "newznab", "rss", or "json".
 // No indexer URLs are hardcoded in Flintarr; users supply their own via
 // --indexers / FLINTARR_INDEXERS (YAML) or Settings -> Indexers (UI).
 type IndexerConfig struct {
 	ID              string       `yaml:"id" json:"id"`
 	Name            string       `yaml:"name" json:"name"`
-	Type            string       `yaml:"type" json:"type"` // "torznab" | "rss" | "json"
+	Type            string       `yaml:"type" json:"type"` // "torznab" | "newznab" | "rss" | "json"
 	URL             string       `yaml:"url" json:"url"`
 	MirrorURLs      []string     `yaml:"mirror_urls,omitempty" json:"mirror_urls,omitempty"`
 	TrendingURL     string       `yaml:"trending_url,omitempty" json:"trending_url,omitempty"`
@@ -780,13 +780,13 @@ func (c *Client) postJSONBytes(ctx context.Context, u string, body []byte) ([]by
 }
 
 // SearchIndexer executes a search against a single configured indexer using
-// its declared protocol ("torznab", "rss", or "json").
+// its declared protocol ("torznab", "newznab", "rss", or "json").
 func (c *Client) SearchIndexer(ctx context.Context, idx IndexerConfig, query, kind, imdbID string, season, ep int) ([]Release, error) {
 	if idx.RequireIMDb && normalizeIMDBID(imdbID) == "" {
 		return nil, nil
 	}
 	switch strings.ToLower(strings.TrimSpace(idx.Type)) {
-	case "", "torznab":
+	case "", "torznab", "newznab":
 		return c.SearchTorznab(ctx, idx.ToTorznab(), query, kind, imdbID, season, ep)
 	case "rss":
 		primary := renderTemplate(idx.URL, query, imdbID, season, ep, true)
@@ -823,7 +823,7 @@ func (c *Client) SearchIndexer(ctx context.Context, idx IndexerConfig, query, ki
 // TestIndexer probes a single configured indexer for connectivity.
 func (c *Client) TestIndexer(ctx context.Context, idx IndexerConfig) error {
 	switch strings.ToLower(strings.TrimSpace(idx.Type)) {
-	case "", "torznab":
+	case "", "torznab", "newznab":
 		return c.TestTorznab(ctx, idx.ToTorznab())
 	default:
 		q := idx.TestQuery

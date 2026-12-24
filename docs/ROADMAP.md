@@ -75,12 +75,21 @@ Unlock private trackers and make built-in search/parsing measurably more resilie
 
 ---
 
-## Milestone 3 — Unified Media Library Expansion & Ecosystem Depth — Completed
+## Milestone 3 — Unified Media Library Expansion & Ecosystem Depth — Completed (`v1.3.0`)
 
 - **Additional `internal/library` media types:** Registered `book` (`Books`), `comic` (`Comics`), and `music` (`Music`) alongside `movie` in `TypeSpec`, wired into `/api/library/{type}` and a shared `library_view.js` UI with sidebar navigation, Quick Jump, search, and disk import.
 - **Multi-root library support:** Configure secondary root folders (`root_folders`) in **Settings → System** and assign per-item `root_path` overrides; scanned live on disk, used for download directory targeting, and exposed via `/radarr/api/v3/rootfolder` and `/sonarr/api/v3/rootfolder`.
 - **Real-time media server notifications (`internal/mediaserver`):** Native Jellyfin, Emby, and Plex refresh clients with item-scoped updates (`/Library/Media/Updated` with `/Library/Refresh` fallback, and Plex `/library/sections/<sec>/refresh?path=...`), live **Settings → System** connectivity tests (`POST /api/media-servers/test`), and backup API-key redaction/preservation.
 - **Deeper `*arr` & companion app parity:** Documented and verified in `docs/COMPATIBILITY.md` across mobile clients (Atrium, LunaSea, nzb360) and request portals.
+
+---
+
+## Milestone 4 — Usenet, Keyless Multi-Media Metadata, Presets & Import Lists — Completed (`v1.3.0`)
+
+- **Usenet ecosystem (`internal/downloader`, `internal/search`):** Pure-stdlib `SABnzbd` and `NZBGet` JSON-RPC download clients, `newznab` indexer protocol support, and server-side `.nzb` payload grabs.
+- **Keyless catalog discovery (`internal/metadata/catalog.go`):** OpenLibrary (books), AniList Manga (comics/manga), and MusicBrainz + Cover Art Archive (music) lookup wired directly into `/api/discover` and the library add modal.
+- **TRaSH-inspired quality profile presets (`internal/scoring/presets.go`):** Five idempotent one-click profile + custom-format bundles in **Settings → Scoring & Profiles**.
+- **Keyless watchlist import lists (`internal/lists`):** Scheduled and on-demand sync for public AniList profiles and RSS/Atom movie/TV watchlists (Letterboxd, Trakt, IMDb).
 
 ---
 

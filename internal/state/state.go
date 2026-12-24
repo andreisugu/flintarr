@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/andreisugu/flintarr/internal/library"
+	"github.com/andreisugu/flintarr/internal/lists"
 )
 
 type CustomFormat struct {
@@ -142,23 +143,24 @@ type RootFolder struct {
 }
 
 type Data struct {
-	APIKey                string                 `json:"api_key,omitempty"`
-	CompatIDs             map[string]int         `json:"compat_ids,omitempty"`
-	NextCompatID          int                    `json:"next_compat_id,omitempty"`
-	CompatTags            []string               `json:"compat_tags,omitempty"`
-	SubtitleHistory       []SubtitleHistoryEntry `json:"subtitle_history,omitempty"`
-	Indexers              map[string]bool        `json:"indexers"`
-	CustomIndexers        []CustomIndexer        `json:"custom_indexers,omitempty"`
-	Scoring               ScoringConfig          `json:"scoring"`
-	Profiles              []QualityProfile       `json:"profiles"`
-	Notify                NotifySettings         `json:"notify"`
-	Blocklist             []BlocklistEntry       `json:"blocklist"`
-	WantedMovies          []WantedMovie          `json:"wanted_movies"`
-	MediaItems            []library.MediaItem    `json:"media_items,omitempty"`
-	MediaServers          []MediaServerConfig    `json:"media_servers,omitempty"`
-	RootFolders           []RootFolder           `json:"root_folders,omitempty"`
-	AutoCleanCompleted    bool                   `json:"auto_clean_completed"`
-	AutoOrganizeCompleted bool                   `json:"auto_organize_completed"`
+	APIKey                string                   `json:"api_key,omitempty"`
+	CompatIDs             map[string]int           `json:"compat_ids,omitempty"`
+	NextCompatID          int                      `json:"next_compat_id,omitempty"`
+	CompatTags            []string                 `json:"compat_tags,omitempty"`
+	SubtitleHistory       []SubtitleHistoryEntry   `json:"subtitle_history,omitempty"`
+	Indexers              map[string]bool          `json:"indexers"`
+	CustomIndexers        []CustomIndexer          `json:"custom_indexers,omitempty"`
+	Scoring               ScoringConfig            `json:"scoring"`
+	Profiles              []QualityProfile         `json:"profiles"`
+	Notify                NotifySettings           `json:"notify"`
+	Blocklist             []BlocklistEntry         `json:"blocklist"`
+	WantedMovies          []WantedMovie            `json:"wanted_movies"`
+	MediaItems            []library.MediaItem      `json:"media_items,omitempty"`
+	MediaServers          []MediaServerConfig      `json:"media_servers,omitempty"`
+	RootFolders           []RootFolder             `json:"root_folders,omitempty"`
+	ImportLists           []lists.ImportListConfig `json:"import_lists,omitempty"`
+	AutoCleanCompleted    bool                     `json:"auto_clean_completed"`
+	AutoOrganizeCompleted bool                     `json:"auto_organize_completed"`
 }
 
 type Store struct {
@@ -266,6 +268,7 @@ func DefaultData() Data {
 		MediaItems:         []library.MediaItem{},
 		MediaServers:       []MediaServerConfig{},
 		RootFolders:        []RootFolder{},
+		ImportLists:        []lists.ImportListConfig{},
 		AutoCleanCompleted: true,
 	}
 }
@@ -322,6 +325,9 @@ func (s *Store) load() error {
 	}
 	if d.RootFolders == nil {
 		d.RootFolders = []RootFolder{}
+	}
+	if d.ImportLists == nil {
+		d.ImportLists = []lists.ImportListConfig{}
 	}
 	if d.CompatIDs == nil {
 		d.CompatIDs = map[string]int{}
@@ -495,6 +501,10 @@ func (s *Store) Snapshot() Data {
 	cp.RootFolders = append([]RootFolder(nil), s.data.RootFolders...)
 	if cp.RootFolders == nil {
 		cp.RootFolders = []RootFolder{}
+	}
+	cp.ImportLists = append([]lists.ImportListConfig(nil), s.data.ImportLists...)
+	if cp.ImportLists == nil {
+		cp.ImportLists = []lists.ImportListConfig{}
 	}
 	return cp
 }

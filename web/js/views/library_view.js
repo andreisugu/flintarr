@@ -126,13 +126,18 @@ export async function renderLibraryType(root, mediaType) {
       const fileCount = Array.isArray(item.files) ? item.files.length : 0;
       const rootPath = rootPathFor(item);
       const showRoot = rootPath && normalizePath(rootPath) !== defaultRoot;
+      const thumb = item.poster_url
+        ? `<img src="${esc(item.poster_url)}" alt="" loading="lazy" style="width:42px;height:60px;object-fit:cover;border-radius:6px;flex-shrink:0;background:var(--surface-3)" />`
+        : '';
       return `
         <div class="item-card ${item.monitored ? '' : 'paused'}" data-item-id="${esc(item.id)}">
           <div class="item-card-main">
+            ${thumb}
             <div class="item-card-info">
               <div class="item-card-title">
                 ${esc(item.title)}
                 ${item.year ? `<span class="muted" style="font-weight:400">(${esc(item.year)})</span>` : ''}
+                ${item.rating ? `<span class="tag tag-accent num" style="margin-left:6px">${Number(item.rating).toFixed(1)}</span>` : ''}
               </div>
               <div class="item-card-meta">
                 <span class="tag ${tagClass}">${esc(tagLabel)}</span>
@@ -201,6 +206,13 @@ export async function renderLibraryType(root, mediaType) {
   }
 
   function openAddModal() {
+    const discoverHints = {
+      book: 'Search OpenLibrary (title, author, or ISBN)…',
+      comic: 'Search AniList Manga & Comics…',
+      music: 'Search MusicBrainz (album or artist)…',
+    };
+    let selectedMeta = null;
+
     const yearField = `<div class="field">
         <label for="lib-f-year">Year <span class="muted">(optional)</span></label>
         <input class="input" id="lib-f-year" type="number" min="1" max="9999" placeholder="e.g. 2024" />
@@ -220,12 +232,17 @@ export async function renderLibraryType(root, mediaType) {
       </div>`;
 
     const modal = openModal(`
-      <div class="modal" style="width:min(520px,100%)">
+      <div class="modal" style="width:min(580px,100%)">
         <div class="modal-head">
           <h2>${icon('plus', 17)} Add ${esc(singular)}</h2>
           <button class="btn btn-ghost btn-icon btn-sm" data-close-modal aria-label="Close">${icon('x', 16)}</button>
         </div>
         <div class="modal-body">
+          <div style="display:flex;gap:8px;margin-bottom:10px">
+            <input class="input" id="lib-f-lookup" placeholder="${esc(discoverHints[mediaType] || `Search ${label}…`)}" autocomplete="off" style="flex:1" />
+            <button class="btn btn-secondary btn-sm" id="lib-f-lookup-btn" type="button">${icon('search', 14)} Lookup</button>
+          </div>
+          <div id="lib-f-results" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;max-height:220px;overflow-y:auto"></div>
           <div class="form-grid">
             <div class="field full">
               <label for="lib-f-title">Title</label>
@@ -243,9 +260,66 @@ export async function renderLibraryType(root, mediaType) {
       </div>
     `);
 
+    const lookupInput = modal.querySelector('#lib-f-lookup');
+    const lookupBtn = modal.querySelector('#lib-f-lookup-btn');
+    const resultsEl = modal.querySelector('#lib-f-results');
     const titleInput = modal.querySelector('#lib-f-title');
+    const yearInput = modal.querySelector('#lib-f-year');
     const submitBtn = modal.querySelector('#lib-f-submit');
-    titleInput.focus();
+    lookupInput.focus();
+
+    async function runLookup() {
+      const q = lookupInput.value.trim();
+      if (!q) {
+        resultsEl.innerHTML = '';
+        return;
+      }
+      lookupBtn.disabled = true;
+      resultsEl.innerHTML = `<div class="muted" style="font-size:12.5px;padding:6px 2px">Searching…</div>`;
+      try {
+        const resp = await api(`/api/discover?kind=${typePath}&q=${encodeURIComponent(q)}`);
+        const hits = Array.isArray(resp?.results) ? resp.results : [];
+        if (!hits.length) {
+          resultsEl.innerHTML = `<div class="muted" style="font-size:12.5px;padding:6px 2px">No catalog matches found. You can still type a title below.</div>`;
+          return;
+        }
+        resultsEl.innerHTML = hits.map((h, idx) => `
+          <button type="button" class="item-card" data-hit="${idx}" style="background:var(--surface-2);flex-direction:row;align-items:center;text-align:left;cursor:pointer;padding:8px 10px;border:1px solid var(--border)">
+            ${h.poster_url ? `<img src="${esc(h.poster_url)}" alt="" loading="lazy" style="width:36px;height:52px;object-fit:cover;border-radius:4px;flex-shrink:0" />` : ''}
+            <div class="item-card-info" style="min-width:0;flex:1">
+              <div style="font-weight:600;font-size:13px">${esc(h.title)} ${h.year ? `<span class="muted">(${esc(h.year)})</span>` : ''}</div>
+              <div class="muted" style="font-size:11.5px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                ${h.subtitle ? `<span>${esc(h.subtitle)}</span>` : ''}
+                ${h.rating ? `<span class="tag tag-accent">${Number(h.rating).toFixed(1)}</span>` : ''}
+                ${h.in_library ? `<span class="tag tag-downloaded">In Library</span>` : ''}
+              </div>
+            </div>
+          </button>
+        `).join('');
+        resultsEl.querySelectorAll('[data-hit]').forEach((el) => {
+          el.addEventListener('click', () => {
+            const h = hits[Number(el.dataset.hit)];
+            if (!h) return;
+            selectedMeta = h;
+            titleInput.value = h.title || '';
+            if (yearInput) yearInput.value = h.year ? String(h.year) : '';
+            resultsEl.innerHTML = `<div class="tag tag-accent" style="align-self:flex-start">Selected: ${esc(h.title)}${h.year ? ` (${esc(h.year)})` : ''}</div>`;
+          });
+        });
+      } catch (err) {
+        resultsEl.innerHTML = `<div class="muted" style="font-size:12.5px;padding:6px 2px">Lookup error: ${esc(err.message)}</div>`;
+      } finally {
+        lookupBtn.disabled = false;
+      }
+    }
+
+    lookupBtn.addEventListener('click', runLookup);
+    lookupInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        runLookup();
+      }
+    });
 
     async function submit() {
       const title = titleInput.value.trim();
@@ -254,12 +328,18 @@ export async function renderLibraryType(root, mediaType) {
         titleInput.focus();
         return;
       }
-      const year = Number(modal.querySelector('#lib-f-year')?.value) || 0;
+      const year = Number(yearInput?.value) || 0;
       const rootEl = modal.querySelector('#lib-f-root');
       const rootPath = rootEl ? rootEl.value.trim() : '';
       const monitored = Boolean(modal.querySelector('#lib-f-monitored')?.checked);
       const body = { title, year, monitored };
       if (rootPath) body.root_path = rootPath;
+      if (selectedMeta) {
+        if (selectedMeta.poster_url) body.poster_url = selectedMeta.poster_url;
+        if (selectedMeta.overview) body.overview = selectedMeta.overview;
+        if (selectedMeta.rating) body.rating = selectedMeta.rating;
+        if (selectedMeta.external_ids) body.external_ids = selectedMeta.external_ids;
+      }
 
       submitBtn.disabled = true;
       try {

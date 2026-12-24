@@ -23,6 +23,17 @@ type QBittorrentConfig struct {
 	Pass string `yaml:"pass"`
 }
 
+type SABnzbdConfig struct {
+	URL    string `yaml:"url"`
+	APIKey string `yaml:"api_key"`
+}
+
+type NZBGetConfig struct {
+	URL  string `yaml:"url"`
+	User string `yaml:"user"`
+	Pass string `yaml:"pass"`
+}
+
 type WebDAVConfig struct {
 	URL    string `yaml:"url"`
 	User   string `yaml:"user"`
@@ -39,6 +50,8 @@ type NotifyConfig struct {
 type Secrets struct {
 	Transmission TransmissionConfig `yaml:"transmission"`
 	QBittorrent  QBittorrentConfig  `yaml:"qbittorrent"`
+	SABnzbd      SABnzbdConfig      `yaml:"sabnzbd"`
+	NZBGet       NZBGetConfig       `yaml:"nzbget"`
 	WebDAV       WebDAVConfig       `yaml:"webdav"`
 	Notify       NotifyConfig       `yaml:"notify"`
 }
@@ -71,7 +84,7 @@ type Config struct {
 	StorageMode        string // "auto" | "webdav" | "local"
 	UseHardlinks       bool
 	DownloadPathMap    string // comma-separated remote=local prefix mappings
-	Downloader         string // "auto" | "transmission" | "qbittorrent"
+	Downloader         string // "auto" | "transmission" | "qbittorrent" | "sabnzbd" | "nzbget"
 	IndexersPath       string // optional YAML file defining user-configured indexers
 
 	Secrets Secrets

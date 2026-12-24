@@ -6,11 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 ### Added
 
+- **Usenet Support (Newznab + SABnzbd & NZBGet).** Pure-stdlib `SABnzbd` HTTP and `NZBGet` JSON-RPC 2.0 download clients selectable via `--downloader sabnzbd|nzbget` (or `auto`) in `secrets.yml`, `newznab` indexer protocol support alongside Torznab/RSS/JSON, and server-side `.nzb` payload fetching and upload without leaking API keys.
 - **Native Media Server Refreshes (Jellyfin, Emby & Plex).** New `internal/mediaserver` client fires item-scoped library refreshes on organize, rename, and torrent completion (Jellyfin/Emby `/Library/Media/Updated` with `/Library/Refresh` fallback; Plex per-section `/library/sections/<sec>/refresh?path=...`). Configurable in **Settings → System** with live connection testing (`POST /api/media-servers/test`), zero API-key leakage, and `[REDACTED]` backup/restore preservation.
-- **Books, Comics & Music Libraries.** Registered `book`, `comic`, and `music` media types in `internal/library`, exposed via `/api/library/{book,comic,music}` and a shared frontend library view (`#/library/book`, `#/library/comic`, `#/library/music`) with disk import, filtering, interactive search, and Quick Jump entries.
+- **Books, Comics & Music Libraries with Keyless Metadata.** Registered `book`, `comic`, and `music` media types in `internal/library` with keyless discovery via OpenLibrary (books), AniList Manga (comics/manga), and MusicBrainz + Cover Art Archive (music) at `/api/discover?kind=book|comic|music`, exposed through a shared library view (`#/library/book`, `#/library/comic`, `#/library/music`) with cover thumbnails, disk import, filtering, interactive search, and Quick Jump entries.
 - **Multi-Root Folder Support.** Manage additional media root folders in **Settings → System** (`root_folders`) with optional media-type scoping, per-item `root_path` overrides for disk scanning and downloads, and automatic exposure in `/sonarr/api/v3/rootfolder` and `/radarr/api/v3/rootfolder`.
+- **One-Click TRaSH-Inspired Quality Presets.** Five built-in profile + custom-format bundles (`Compact 1080p HEVC (< 1 GB)`, `Anime 1080p Dual-Audio / Multi-Sub`, `TV 1080p WEB-DL`, `Movies 1080p BluRay / WEB-DL`, `4K UHD HDR / Dolby Vision`) available via `GET /api/scoring/presets`, `POST /api/scoring/presets/{id}/apply`, and **Settings → Scoring & Profiles**.
+- **Keyless Watchlist Import Lists.** Auto-sync public AniList profiles (`PLANNING` / `CURRENT`) and generic RSS/Atom movie & TV watchlists (Letterboxd, Trakt, IMDb) via **Settings → Feeds & Alerts**, `POST /api/lists/sync`, and the scheduled refresh loop with duplicate protection.
 
 ## [1.2.0]
 
@@ -82,7 +87,8 @@ The first public release of Flintarr: a Sonarr + Prowlarr + Seerr style web UI a
 - `secrets.yml` values and webhook URLs redacted from `/api/backup` and never logged.
 - `flexget-ctl` children isolated in their own process group and terminated as a group.
 
-[Unreleased]: https://github.com/andreisugu/flintarr/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/andreisugu/flintarr/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/andreisugu/flintarr/releases/tag/v1.3.0
 [1.2.0]: https://github.com/andreisugu/flintarr/releases/tag/v1.2.0
 [1.1.0]: https://github.com/andreisugu/flintarr/releases/tag/v1.1.0
 [1.0.0]: https://github.com/andreisugu/flintarr/releases/tag/v1.0.0

@@ -25,6 +25,8 @@ export async function renderSettings(root) {
     sections_text: (ms.section_ids || []).join(', '),
   }));
   let rootFolders = (cfg.root_folders || []).map((rf) => ({ ...rf }));
+  let importLists = (cfg.import_lists || []).map((il) => ({ ...il }));
+  const presets = Array.isArray(cfg.presets) ? cfg.presets : [];
   let breaker = cfg.breaker || {};
   const catalog = cfg.indexer_catalog || [];
   const indexers = { ...(cfg.indexers || {}) };
@@ -104,7 +106,12 @@ export async function renderSettings(root) {
                 <input type="checkbox" data-tz-en="${i}" ${ci.enabled !== false ? 'checked' : ''} />
                 <span class="switch-track"></span>
               </label>
-              <input class="input" data-tz-name="${i}" value="${esc(ci.name || '')}" placeholder="Indexer Name (e.g. PrivateHD)" style="flex:1;min-width:160px" />
+              <input class="input" data-tz-name="${i}" value="${esc(ci.name || '')}" placeholder="Indexer Name (e.g. PrivateHD)" style="flex:1;min-width:150px" />
+              <select class="select" data-tz-type="${i}" style="width:120px">
+                <option value="torznab" ${(ci.type || 'torznab') === 'torznab' ? 'selected' : ''}>Torznab</option>
+                <option value="newznab" ${ci.type === 'newznab' ? 'selected' : ''}>Newznab</option>
+                <option value="rss" ${ci.type === 'rss' ? 'selected' : ''}>RSS</option>
+              </select>
               ${renderBreakerBadge(ci.id)}
               <span id="tz-st-${i}" class="mono muted"></span>
               <button class="btn btn-secondary btn-sm" data-tz-test="${i}">${icon('zap', 13)} Caps</button>
@@ -129,6 +136,7 @@ export async function renderSettings(root) {
 
         list.querySelectorAll('[data-tz-en]').forEach((el) => el.addEventListener('change', (e) => { customIndexers[Number(el.dataset.tzEn)].enabled = e.target.checked; }));
         list.querySelectorAll('[data-tz-name]').forEach((el) => el.addEventListener('input', (e) => { customIndexers[Number(el.dataset.tzName)].name = e.target.value; }));
+        list.querySelectorAll('[data-tz-type]').forEach((el) => el.addEventListener('change', (e) => { customIndexers[Number(el.dataset.tzType)].type = e.target.value; }));
         list.querySelectorAll('[data-tz-url]').forEach((el) => el.addEventListener('input', (e) => { customIndexers[Number(el.dataset.tzUrl)].url = e.target.value; }));
         list.querySelectorAll('[data-tz-key]').forEach((el) => el.addEventListener('input', (e) => { customIndexers[Number(el.dataset.tzKey)].api_key = e.target.value; }));
         list.querySelectorAll('[data-tz-cat]').forEach((el) => el.addEventListener('input', (e) => { customIndexers[Number(el.dataset.tzCat)].categories_text = e.target.value; }));
@@ -177,7 +185,7 @@ export async function renderSettings(root) {
       });
 
       body.querySelector('#tz-add-btn').addEventListener('click', () => {
-        customIndexers.push({ id: '', name: '', url: '', api_key: '', api_key_configured: false, categories: [], categories_text: '', enabled: true });
+        customIndexers.push({ id: '', name: '', type: 'torznab', url: '', api_key: '', api_key_configured: false, categories: [], categories_text: '', enabled: true });
         drawTorznabList();
       });
 
@@ -188,6 +196,7 @@ export async function renderSettings(root) {
             const out = {
               id: ci.id || '',
               name: (ci.name || '').trim(),
+              type: ci.type || 'torznab',
               url: (ci.url || '').trim(),
               categories: (ci.categories_text || '').split(',').map((s) => s.trim()).filter(Boolean),
               enabled: ci.enabled !== false,
@@ -252,6 +261,31 @@ export async function renderSettings(root) {
 
     if (secTab === 'scoring') {
       body.innerHTML = `
+        ${presets.length ? `
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3 class="card-title">${icon('sparkles', 16)} One-Click Quality Presets</h3>
+              <div class="card-sub">TRaSH-inspired profile &amp; custom format bundles · idempotent apply</div>
+            </div>
+          </div>
+          <div class="item-list">
+            ${presets.map((pr) => `
+              <div class="item-card" style="background:var(--surface-2);flex-direction:row;align-items:center;gap:10px;flex-wrap:wrap">
+                <div class="item-card-info" style="flex:1;min-width:200px">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <strong style="font-size:13.5px">${esc(pr.name)}</strong>
+                    <span class="tag tag-accent">${esc(pr.category || 'general')}</span>
+                    <span class="tag tag-paused">${esc(pr.profile?.target_quality || '1080p')}</span>
+                  </div>
+                  <div class="muted" style="font-size:12px;margin-top:3px">${esc(pr.description || '')}</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" data-apply-preset="${esc(pr.id)}">${icon('check', 13)} Apply</button>
+              </div>
+            `).join('')}
+          </div>
+        </div>` : ''}
+
         <div class="card">
           <div class="card-head">
             <div>
@@ -353,6 +387,24 @@ export async function renderSettings(root) {
         }));
       }
       drawCF();
+
+      body.querySelectorAll('[data-apply-preset]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const pid = btn.dataset.applyPreset;
+          btn.disabled = true;
+          try {
+            const resp = await api(`/api/scoring/presets/${encodeURIComponent(pid)}/apply`, { method: 'POST' });
+            cfg.profiles = resp.profiles || cfg.profiles;
+            cfg.scoring = resp.scoring || cfg.scoring;
+            formats = (cfg.scoring?.formats || []).map((f) => ({ ...f }));
+            toast(`Applied preset "${resp.profile?.name || pid}"`, 'ok');
+            renderSection();
+          } catch (err) {
+            btn.disabled = false;
+            toast(`Preset failed: ${err.message}`, 'err');
+          }
+        });
+      });
 
       body.querySelector('#cf-add-btn').addEventListener('click', () => {
         formats.push({ id: `cf-${Date.now()}`, name: 'New Rule', pattern: '(?i)\\bpattern\\b', score: 10, enabled: true });
@@ -466,6 +518,21 @@ export async function renderSettings(root) {
             </div>
           </div>
         </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h3 class="card-title">${icon('download', 16)} Watchlist Import Lists (${importLists.length})</h3>
+              <div class="card-sub">Auto-import from public AniList profiles or RSS/Atom watchlists (Letterboxd, Trakt, IMDb)</div>
+            </div>
+            <div class="toolbar-row">
+              <button class="btn btn-secondary btn-sm" id="il-sync-btn">${icon('refresh', 13)} Sync All</button>
+              <button class="btn btn-secondary btn-sm" id="il-add-btn">${icon('plus', 13)} Add List</button>
+              <button class="btn btn-primary btn-sm" id="il-save-btn">${icon('check', 13)} Save</button>
+            </div>
+          </div>
+          <div id="il-list" class="item-list"></div>
+        </div>
       `;
 
       body.querySelector('#ntf-save').addEventListener('click', async () => {
@@ -515,6 +582,126 @@ export async function renderSettings(root) {
         } finally {
           btn.disabled = false;
           btn.innerHTML = `${icon('check', 13)} Save & Validate`;
+        }
+      });
+
+      function drawImportLists() {
+        const list = body.querySelector('#il-list');
+        if (!list) return;
+        if (!importLists.length) {
+          list.innerHTML = `<div class="muted" style="font-size:13px;padding:6px 2px">No import lists configured yet. Click <strong>Add List</strong> to auto-sync an AniList profile or Movie/TV RSS watchlist.</div>`;
+          return;
+        }
+        list.innerHTML = importLists.map((il, i) => `
+          <div class="item-card" style="background:var(--surface-2);gap:10px">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <label class="switch">
+                <input type="checkbox" data-il-en="${i}" ${il.enabled !== false ? 'checked' : ''} />
+                <span class="switch-track"></span>
+              </label>
+              <input class="input" data-il-name="${i}" value="${esc(il.name || '')}" placeholder="List Name" style="flex:1;min-width:140px" />
+              <select class="select" data-il-type="${i}" style="width:145px">
+                <option value="anilist" ${il.type === 'anilist' ? 'selected' : ''}>AniList User</option>
+                <option value="rss_movies" ${il.type === 'rss_movies' ? 'selected' : ''}>RSS Movies</option>
+                <option value="rss_shows" ${il.type === 'rss_shows' ? 'selected' : ''}>RSS Shows</option>
+              </select>
+              <button class="btn btn-ghost btn-icon btn-sm" data-il-del="${i}" aria-label="Remove import list">${icon('x', 14)}</button>
+            </div>
+            <div class="form-grid">
+              ${il.type === 'anilist' ? `
+                <div class="field">
+                  <label>AniList Username</label>
+                  <input class="input" data-il-user="${i}" value="${esc(il.username || '')}" placeholder="public username" />
+                </div>
+                <div class="field">
+                  <label>AniList Status</label>
+                  <select class="select" data-il-status="${i}">
+                    <option value="" ${!il.status ? 'selected' : ''}>Planning + Watching</option>
+                    <option value="PLANNING" ${il.status === 'PLANNING' ? 'selected' : ''}>Planning Only</option>
+                    <option value="CURRENT" ${il.status === 'CURRENT' ? 'selected' : ''}>Watching Only</option>
+                  </select>
+                </div>
+              ` : `
+                <div class="field full">
+                  <label>RSS / Atom Feed URL</label>
+                  <input class="input mono" data-il-url="${i}" value="${esc(il.url || '')}" placeholder="https://letterboxd.com/user/watchlist/rss/" />
+                </div>
+              `}
+              <div class="field">
+                <label>Quality</label>
+                <select class="select" data-il-qual="${i}">
+                  <option value="1080p" ${(il.quality || '1080p') === '1080p' ? 'selected' : ''}>1080p</option>
+                  <option value="2160p" ${il.quality === '2160p' ? 'selected' : ''}>2160p / 4K</option>
+                  <option value="720p" ${il.quality === '720p' ? 'selected' : ''}>720p</option>
+                </select>
+              </div>
+              <div class="field" style="justify-content:flex-end">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                  <input type="checkbox" data-il-mon="${i}" ${il.auto_monitor !== false ? 'checked' : ''} />
+                  <span>Monitor imported items</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        `).join('');
+
+        list.querySelectorAll('[data-il-en]').forEach((el) => el.addEventListener('change', () => { importLists[Number(el.dataset.ilEn)].enabled = el.checked; }));
+        list.querySelectorAll('[data-il-name]').forEach((el) => el.addEventListener('input', () => { importLists[Number(el.dataset.ilName)].name = el.value; }));
+        list.querySelectorAll('[data-il-type]').forEach((el) => el.addEventListener('change', () => {
+          importLists[Number(el.dataset.ilType)].type = el.value;
+          drawImportLists();
+        }));
+        list.querySelectorAll('[data-il-user]').forEach((el) => el.addEventListener('input', () => { importLists[Number(el.dataset.ilUser)].username = el.value; }));
+        list.querySelectorAll('[data-il-status]').forEach((el) => el.addEventListener('change', () => { importLists[Number(el.dataset.ilStatus)].status = el.value; }));
+        list.querySelectorAll('[data-il-url]').forEach((el) => el.addEventListener('input', () => { importLists[Number(el.dataset.ilUrl)].url = el.value; }));
+        list.querySelectorAll('[data-il-qual]').forEach((el) => el.addEventListener('change', () => { importLists[Number(el.dataset.ilQual)].quality = el.value; }));
+        list.querySelectorAll('[data-il-mon]').forEach((el) => el.addEventListener('change', () => { importLists[Number(el.dataset.ilMon)].auto_monitor = el.checked; }));
+        list.querySelectorAll('[data-il-del]').forEach((btn) => btn.addEventListener('click', () => {
+          importLists.splice(Number(btn.dataset.ilDel), 1);
+          drawImportLists();
+        }));
+      }
+
+      drawImportLists();
+
+      body.querySelector('#il-add-btn')?.addEventListener('click', () => {
+        importLists.push({ id: '', name: '', type: 'anilist', username: '', status: 'PLANNING', url: '', quality: '1080p', auto_monitor: true, enabled: true });
+        drawImportLists();
+      });
+
+      body.querySelector('#il-save-btn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const resp = await api('/api/settings', { method: 'PUT', body: { import_lists: importLists } });
+          importLists = (resp.import_lists || []).map((il) => ({ ...il }));
+          cfg.import_lists = resp.import_lists || [];
+          toast(`Saved ${importLists.length} import list(s)`, 'ok');
+          renderSection();
+        } catch (err) {
+          toast(`Save failed: ${err.message}`, 'err');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      body.querySelector('#il-sync-btn')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = 'Syncing…';
+        try {
+          const resp = await api('/api/lists/sync', { method: 'POST', body: {} });
+          if (resp.import_lists) {
+            importLists = resp.import_lists.map((il) => ({ ...il }));
+            cfg.import_lists = resp.import_lists;
+          }
+          const msg = `Synced lists: +${resp.added} added, ${resp.skipped} skipped`;
+          toast((resp.errors || []).length ? `${msg} (${resp.errors.length} error)` : msg, (resp.errors || []).length ? 'err' : 'ok');
+        } catch (err) {
+          toast(`Sync failed: ${err.message}`, 'err');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = `${icon('refresh', 13)} Sync All`;
         }
       });
       return;
