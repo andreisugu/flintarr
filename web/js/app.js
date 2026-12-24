@@ -10,6 +10,7 @@ import { renderQueue, stopQueuePolling } from './views/queue.js';
 import { renderHistory } from './views/history.js';
 import { renderMovies } from './views/movies.js';
 import { renderMovieDetail } from './views/movie_detail.js';
+import { renderLibraryType } from './views/library_view.js';
 import { renderSettings } from './views/settings.js';
 
 // Media root fallback, replaced by /api/health (media_root) once hydrated.
@@ -48,7 +49,7 @@ function setActiveNav(routeName) {
   document.querySelectorAll('#main-nav a').forEach((a) => {
     a.classList.toggle('active', a.dataset.route === routeName);
   });
-  const moreRoutes = new Set(['wanted', 'movies', 'history', 'settings']);
+  const moreRoutes = new Set(['wanted', 'movies', 'library-book', 'library-comic', 'library-music', 'history', 'settings']);
   document.querySelectorAll('#mobile-nav [data-route]').forEach((el) => {
     const r = el.dataset.route;
     el.classList.toggle('active', r === routeName || (r === 'more' && moreRoutes.has(routeName)));
@@ -58,7 +59,10 @@ function setActiveNav(routeName) {
 async function renderRoute() {
   stopQueuePolling();
   const r = parseRoute();
-  setActiveNav(r.name === 'series' && r.param ? 'series' : r.name);
+  const navKey = r.name === 'library' && r.param
+    ? `library-${r.param}`
+    : (r.name === 'series' && r.param ? 'series' : r.name);
+  setActiveNav(navKey);
   window.scrollTo({ top: 0, behavior: 'instant' });
 
   switch (r.name) {
@@ -100,6 +104,13 @@ async function renderRoute() {
         await renderMovies(viewRoot);
       }
       break;
+    case 'library': {
+      const libType = r.param || 'book';
+      const titles = { book: 'Books', comic: 'Comics', music: 'Music' };
+      pageTitle.textContent = titles[libType] || (libType.charAt(0).toUpperCase() + libType.slice(1));
+      await renderLibraryType(viewRoot, libType);
+      break;
+    }
     case 'settings':
       pageTitle.textContent = 'Settings';
       await renderSettings(viewRoot);
@@ -206,7 +217,8 @@ async function runRefreshMeta(btn) {
 }
 
 function openMobileMenu() {
-  const r = parseRoute().name;
+  const parsed = parseRoute();
+  const r = parsed.name === 'library' && parsed.param ? `library-${parsed.param}` : parsed.name;
   const h = lastHealth || {};
   const miss = Number(h.wanted_missing || 0);
   const diskOK = h.disk && h.disk.mounted && h.disk.total_bytes > 0;
@@ -227,6 +239,15 @@ function openMobileMenu() {
           </a>
           <a href="#/movies" class="drawer-tile ${r === 'movies' ? 'active' : ''}" data-drawer-nav>
             ${icon('film', 18)} <span>Movies</span>
+          </a>
+          <a href="#/library/book" class="drawer-tile ${r === 'library-book' ? 'active' : ''}" data-drawer-nav>
+            ${icon('book', 18)} <span>Books</span>
+          </a>
+          <a href="#/library/comic" class="drawer-tile ${r === 'library-comic' ? 'active' : ''}" data-drawer-nav>
+            ${icon('layers', 18)} <span>Comics</span>
+          </a>
+          <a href="#/library/music" class="drawer-tile ${r === 'library-music' ? 'active' : ''}" data-drawer-nav>
+            ${icon('music', 18)} <span>Music</span>
           </a>
           <a href="#/history" class="drawer-tile ${r === 'history' ? 'active' : ''}" data-drawer-nav>
             ${icon('clock', 18)} <span>History</span>
@@ -300,6 +321,9 @@ async function openQuickJump() {
     { ico: 'download', label: 'Download Queue', sub: 'Page', run: () => { window.location.hash = '#/queue'; } },
     { ico: 'clock', label: 'History & Live Logs', sub: 'Page', run: () => { window.location.hash = '#/history'; } },
     { ico: 'film', label: 'Movies', sub: 'Page', run: () => { window.location.hash = '#/movies'; } },
+    { ico: 'book', label: 'Books', sub: 'Library', run: () => { window.location.hash = '#/library/book'; } },
+    { ico: 'layers', label: 'Comics', sub: 'Library', run: () => { window.location.hash = '#/library/comic'; } },
+    { ico: 'music', label: 'Music', sub: 'Library', run: () => { window.location.hash = '#/library/music'; } },
     { ico: 'settings', label: 'Settings & Indexers', sub: 'Page', run: () => { window.location.hash = '#/settings'; } },
     { ico: 'plus', label: 'Add Show or Movie', sub: 'Action', run: () => document.getElementById('btn-add-show').click() },
     { ico: 'film', label: 'Add Movie', sub: 'Action', run: () => openAddShowModal(() => {

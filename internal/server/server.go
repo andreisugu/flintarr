@@ -26,6 +26,7 @@ import (
 	"github.com/andreisugu/flintarr/internal/downloader"
 	"github.com/andreisugu/flintarr/internal/flexget"
 	"github.com/andreisugu/flintarr/internal/library"
+	"github.com/andreisugu/flintarr/internal/mediaserver"
 	"github.com/andreisugu/flintarr/internal/metadata"
 	"github.com/andreisugu/flintarr/internal/notify"
 	"github.com/andreisugu/flintarr/internal/scanner"
@@ -50,6 +51,7 @@ type Server struct {
 	tx                 downloader.Client
 	fg                 *flexget.Runner
 	envNotifier        *notify.Notifier
+	mediaServerClient  *mediaserver.Client
 	mediaMountRoot     string
 	rescanWebhookURL   string
 	transmissionWebURL string
@@ -168,6 +170,7 @@ func New(deps Dependencies) *Server {
 		tx:                 dlClient,
 		fg:                 deps.Flexget,
 		envNotifier:        deps.Notifier,
+		mediaServerClient:  mediaserver.New(),
 		mediaMountRoot:     deps.MediaMountRoot,
 		rescanWebhookURL:   strings.TrimSpace(deps.RescanWebhookURL),
 		transmissionWebURL: strings.TrimSpace(deps.TransmissionWebURL),
@@ -330,6 +333,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/indexers/test", s.handleTestIndexers)
 	s.mux.HandleFunc("POST /api/indexers/torznab/test", s.handleTestTorznab)
 	s.mux.HandleFunc("POST /api/indexers/breaker/reset", s.handleResetBreaker)
+	s.mux.HandleFunc("POST /api/media-servers/test", s.handleTestMediaServer)
 	s.mux.HandleFunc("PUT /api/feeds", s.handleUpdateFeeds)
 	s.mux.HandleFunc("POST /api/sandbox", s.handleSandbox)
 	s.mux.HandleFunc("GET /api/backup", s.handleBackup)
@@ -1571,7 +1575,11 @@ func (s *Server) handleRenameExecute(w http.ResponseWriter, r *http.Request) {
 	}
 	renamed, skippedSeeding, errs := s.organizeSeries(r.Context(), sr)
 	if renamed > 0 {
-		go s.triggerRescanWebhook()
+		sub := "Anime"
+		if sr.Kind == watchlist.KindShows {
+			sub = "Shows"
+		}
+		go s.triggerRescanWithPath(filepath.Join(s.mediaMountRoot, sub, sr.Folder))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":              len(errs) == 0,
@@ -2835,7 +2843,17 @@ func (s *Server) handleTorrentDoneHook(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		s.triggerRescanWebhook()
+		rescanPath := ""
+		if matchedSeries != nil {
+			sub := "Anime"
+			if matchedSeries.Kind == watchlist.KindShows {
+				sub = "Shows"
+			}
+			rescanPath = filepath.Join(s.mediaMountRoot, sub, matchedSeries.Folder)
+		} else if matchedSpec != nil {
+			rescanPath = filepath.Join(s.mediaMountRoot, matchedSpec.SubDir)
+		}
+		s.triggerRescanWithPath(rescanPath)
 		if notifier, ns := s.activeNotifier(); notifier != nil && notifier.Enabled() && ns.OnComplete && body.Name != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
@@ -3106,6 +3124,11 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 			"enabled":            ci.Enabled,
 		})
 	}
+	mediaServerViews := mediaServerRedactedViews(snap.MediaServers)
+	rootFolders := snap.RootFolders
+	if rootFolders == nil {
+		rootFolders = []state.RootFolder{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"api_key":                 s.activeAPIKey(),
 		"api_key_overridden":      s.apiKeyOverride != "",
@@ -3116,6 +3139,9 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"scoring":                 snap.Scoring,
 		"profiles":                snap.Profiles,
 		"notify":                  notifyView,
+		"media_servers":           mediaServerViews,
+		"root_folders":            rootFolders,
+		"media_root":              s.arrMediaRoot(),
 		"auto_clean_completed":    snap.AutoCleanCompleted,
 		"auto_organize_completed": snap.AutoOrganizeCompleted,
 		"webdav_enabled":          s.storageEnabled(),
@@ -3144,6 +3170,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Indexers              map[string]bool        `json:"indexers"`
 		CustomIndexers        *[]customIndexerUpdReq `json:"custom_indexers"`
+		MediaServers          *[]mediaServerUpdReq   `json:"media_servers"`
+		RootFolders           *[]state.RootFolder    `json:"root_folders"`
 		Scoring               *state.ScoringConfig   `json:"scoring"`
 		Profiles              []state.QualityProfile `json:"profiles"`
 		Notify                *notifyUpdateReq       `json:"notify"`
@@ -3167,6 +3195,31 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeErr(w, http.StatusBadRequest, "notify.type must be one of: ntfy, discord, webhook, apprise")
 			return
+		}
+	}
+	if req.MediaServers != nil {
+		for _, ms := range *req.MediaServers {
+			if strings.TrimSpace(ms.URL) == "" {
+				continue
+			}
+			t := strings.ToLower(strings.TrimSpace(ms.Type))
+			switch t {
+			case "jellyfin", "emby", "plex":
+			default:
+				writeErr(w, http.StatusBadRequest, "media_servers[].type must be one of: jellyfin, emby, plex")
+				return
+			}
+		}
+	}
+	if req.RootFolders != nil {
+		for _, rf := range *req.RootFolders {
+			if strings.TrimSpace(rf.Path) == "" {
+				continue
+			}
+			if _, err := cleanRootPath(rf.Path); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
 		}
 	}
 	updated, err := s.stateStore.Mutate(func(d *state.Data) error {
@@ -3263,6 +3316,93 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if req.AutoOrganizeCompleted != nil {
 			d.AutoOrganizeCompleted = *req.AutoOrganizeCompleted
 		}
+		if req.MediaServers != nil {
+			existingByID := make(map[string]state.MediaServerConfig, len(d.MediaServers))
+			for _, ex := range d.MediaServers {
+				existingByID[ex.ID] = ex
+			}
+			next := make([]state.MediaServerConfig, 0, len(*req.MediaServers))
+			seenIDs := map[string]bool{}
+			for i, in := range *req.MediaServers {
+				u := strings.TrimSpace(in.URL)
+				if u == "" {
+					continue
+				}
+				typ := strings.ToLower(strings.TrimSpace(in.Type))
+				name := strings.TrimSpace(in.Name)
+				if name == "" {
+					name = fmt.Sprintf("%s %d", strings.ToUpper(typ[:1])+typ[1:], i+1)
+				}
+				id := strings.TrimSpace(in.ID)
+				if id == "" {
+					id = "ms-" + sanitizeIndexerID(name)
+				}
+				if seenIDs[id] {
+					id = fmt.Sprintf("%s-%d", id, i+1)
+				}
+				seenIDs[id] = true
+				prev, hasPrev := existingByID[id]
+				apiKey := ""
+				if hasPrev {
+					apiKey = prev.APIKey
+				}
+				if in.ClearAPIKey {
+					apiKey = ""
+				} else if in.APIKey != nil && strings.TrimSpace(*in.APIKey) != "" && strings.TrimSpace(*in.APIKey) != "[REDACTED]" {
+					apiKey = strings.TrimSpace(*in.APIKey)
+				}
+				next = append(next, state.MediaServerConfig{
+					ID:         id,
+					Name:       name,
+					Type:       typ,
+					URL:        strings.TrimRight(u, "/"),
+					APIKey:     apiKey,
+					SectionIDs: cleanStrings(in.SectionIDs),
+					Enabled:    in.Enabled,
+				})
+			}
+			d.MediaServers = next
+		}
+		if req.RootFolders != nil {
+			next := make([]state.RootFolder, 0, len(*req.RootFolders))
+			seenIDs := map[string]bool{}
+			seenPaths := map[string]bool{}
+			for i, in := range *req.RootFolders {
+				p, err := cleanRootPath(in.Path)
+				if err != nil {
+					return err
+				}
+				if p == "" || seenPaths[p] {
+					continue
+				}
+				seenPaths[p] = true
+				label := strings.TrimSpace(in.Label)
+				if label == "" {
+					label = filepath.Base(p)
+				}
+				id := strings.TrimSpace(in.ID)
+				if id == "" {
+					id = "rf-" + sanitizeIndexerID(label)
+				}
+				if seenIDs[id] {
+					id = fmt.Sprintf("%s-%d", id, i+1)
+				}
+				seenIDs[id] = true
+				mt := strings.ToLower(strings.TrimSpace(in.MediaType))
+				switch mt {
+				case "", "anime", "shows", "movie", "book", "comic", "music":
+				default:
+					mt = ""
+				}
+				next = append(next, state.RootFolder{
+					ID:        id,
+					Path:      p,
+					Label:     label,
+					MediaType: mt,
+				})
+			}
+			d.RootFolders = next
+		}
 		return nil
 	})
 	if err != nil {
@@ -3274,6 +3414,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		"indexers":                updated.Indexers,
 		"scoring":                 updated.Scoring,
 		"profiles":                updated.Profiles,
+		"media_servers":           mediaServerRedactedViews(updated.MediaServers),
+		"root_folders":            updated.RootFolders,
 		"auto_clean_completed":    updated.AutoCleanCompleted,
 		"auto_organize_completed": updated.AutoOrganizeCompleted,
 	})
@@ -3301,6 +3443,98 @@ type customIndexerUpdReq struct {
 	ClearAPIKey bool     `json:"clear_api_key"`
 	Categories  []string `json:"categories"`
 	Enabled     bool     `json:"enabled"`
+}
+
+// mediaServerUpdReq allows updating Jellyfin/Emby/Plex targets while preserving
+// stored API keys when api_key is omitted or left blank.
+type mediaServerUpdReq struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	URL         string   `json:"url"`
+	APIKey      *string  `json:"api_key"`
+	ClearAPIKey bool     `json:"clear_api_key"`
+	SectionIDs  []string `json:"section_ids"`
+	Enabled     bool     `json:"enabled"`
+}
+
+func mediaServerRedactedViews(list []state.MediaServerConfig) []map[string]any {
+	out := make([]map[string]any, 0, len(list))
+	for _, ms := range list {
+		secs := ms.SectionIDs
+		if secs == nil {
+			secs = []string{}
+		}
+		out = append(out, map[string]any{
+			"id":                 ms.ID,
+			"name":               ms.Name,
+			"type":               ms.Type,
+			"url":                ms.URL,
+			"api_key_configured": ms.APIKey != "",
+			"section_ids":        secs,
+			"enabled":            ms.Enabled,
+		})
+	}
+	return out
+}
+
+func (s *Server) handleTestMediaServer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID         string   `json:"id"`
+		Name       string   `json:"name"`
+		Type       string   `json:"type"`
+		URL        string   `json:"url"`
+		APIKey     string   `json:"api_key"`
+		SectionIDs []string `json:"section_ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+	target := mediaserver.Target{
+		ID:         strings.TrimSpace(req.ID),
+		Name:       strings.TrimSpace(req.Name),
+		Type:       strings.ToLower(strings.TrimSpace(req.Type)),
+		URL:        strings.TrimSpace(req.URL),
+		APIKey:     strings.TrimSpace(req.APIKey),
+		SectionIDs: cleanStrings(req.SectionIDs),
+		Enabled:    true,
+	}
+	if target.ID != "" && s.stateStore != nil {
+		for _, ex := range s.stateStore.Snapshot().MediaServers {
+			if ex.ID == target.ID {
+				if target.APIKey == "" || target.APIKey == "[REDACTED]" {
+					target.APIKey = ex.APIKey
+				}
+				if target.URL == "" {
+					target.URL = ex.URL
+				}
+				if target.Type == "" {
+					target.Type = ex.Type
+				}
+				break
+			}
+		}
+	}
+	if target.URL == "" {
+		writeErr(w, http.StatusBadRequest, "url is required")
+		return
+	}
+	start := time.Now()
+	tctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.mediaServerClient.Test(tctx, target); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         false,
+			"latency_ms": time.Since(start).Milliseconds(),
+			"error":      err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"latency_ms": time.Since(start).Milliseconds(),
+	})
 }
 
 func sanitizeIndexerID(s string) string {
@@ -3637,6 +3871,11 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 			st.CustomIndexers[i].URL = search.RedactURLSecrets(st.CustomIndexers[i].URL)
 		}
 	}
+	for i := range st.MediaServers {
+		if st.MediaServers[i].APIKey != "" {
+			st.MediaServers[i].APIKey = "[REDACTED]"
+		}
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="flintarr-backup-%s.json"`, time.Now().UTC().Format("20060102")))
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -3707,6 +3946,21 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
+			// Preserve existing media server API keys when incoming backup entries
+			// contain "[REDACTED]" placeholders.
+			if len(incoming.MediaServers) > 0 && len(d.MediaServers) > 0 {
+				existingMS := make(map[string]state.MediaServerConfig, len(d.MediaServers))
+				for _, ex := range d.MediaServers {
+					existingMS[ex.ID] = ex
+				}
+				for i := range incoming.MediaServers {
+					if ex, ok := existingMS[incoming.MediaServers[i].ID]; ok {
+						if incoming.MediaServers[i].APIKey == "[REDACTED]" || incoming.MediaServers[i].APIKey == "" {
+							incoming.MediaServers[i].APIKey = ex.APIKey
+						}
+					}
+				}
+			}
 			// Ensure maps/slices are non-nil; merge missing default indexers.
 			if incoming.Indexers == nil {
 				incoming.Indexers = state.DefaultIndexers()
@@ -3725,6 +3979,12 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 			}
 			if incoming.MediaItems == nil {
 				incoming.MediaItems = []library.MediaItem{}
+			}
+			if incoming.MediaServers == nil {
+				incoming.MediaServers = []state.MediaServerConfig{}
+			}
+			if incoming.RootFolders == nil {
+				incoming.RootFolders = []state.RootFolder{}
 			}
 			*d = incoming
 			return nil
@@ -3856,32 +4116,74 @@ func cleanStrings(in []string) []string {
 }
 
 // triggerRescanWebhook notifies an optional external watcher (for example a NAS
-// library rescan service) that media changed. It is a no-op when unconfigured.
-// Sends a small JSON body and, when webhookSecret is set, attaches an
-// X-Flintarr-Signature-256 HMAC header.
+// library rescan service) and any enabled Jellyfin/Emby/Plex media servers that
+// media changed. It is a no-op when unconfigured.
 func (s *Server) triggerRescanWebhook() {
-	if s.rescanWebhookURL == "" {
+	s.triggerRescanWithPath("")
+}
+
+// triggerRescanWithPath triggers the optional rescan webhook and notifies all
+// enabled native media servers (Jellyfin/Emby/Plex), passing itemPath when
+// known so servers can perform fast item-scoped refreshes.
+func (s *Server) triggerRescanWithPath(itemPath string) {
+	itemPath = strings.TrimSpace(itemPath)
+	if s.rescanWebhookURL != "" {
+		payload := map[string]string{
+			"event":     "rescan",
+			"timestamp": time.Now().UTC().Format(time.RFC3339),
+		}
+		if itemPath != "" {
+			payload["path"] = itemPath
+		}
+		body, _ := json.Marshal(payload)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.rescanWebhookURL, strings.NewReader(string(body)))
+		if err != nil {
+			log.Printf("rescan webhook: %v", err)
+		} else {
+			req.Header.Set("Content-Type", "application/json")
+			if s.webhookSecret != "" {
+				req.Header.Set("X-Flintarr-Signature-256", notify.SignPayload(s.webhookSecret, body))
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				log.Printf("rescan webhook failed: %v", err)
+			} else {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				_ = resp.Body.Close()
+			}
+		}
+		cancel()
+	}
+
+	if s.stateStore == nil || s.mediaServerClient == nil {
 		return
 	}
-	body, _ := json.Marshal(map[string]string{
-		"event":     "rescan",
-		"timestamp": time.Now().UTC().Format(time.RFC3339),
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	snap := s.stateStore.Snapshot()
+	if len(snap.MediaServers) == 0 {
+		return
+	}
+	targets := make([]mediaserver.Target, 0, len(snap.MediaServers))
+	for _, ms := range snap.MediaServers {
+		if !ms.Enabled || strings.TrimSpace(ms.URL) == "" {
+			continue
+		}
+		targets = append(targets, mediaserver.Target{
+			ID:         ms.ID,
+			Name:       ms.Name,
+			Type:       ms.Type,
+			URL:        ms.URL,
+			APIKey:     ms.APIKey,
+			SectionIDs: ms.SectionIDs,
+			Enabled:    ms.Enabled,
+		})
+	}
+	if len(targets) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.rescanWebhookURL, strings.NewReader(string(body)))
-	if err != nil {
-		log.Printf("rescan webhook: %v", err)
-		return
+	for id, err := range s.mediaServerClient.NotifyAll(ctx, targets, itemPath) {
+		log.Printf("media server refresh (%s): %v", id, err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if s.webhookSecret != "" {
-		req.Header.Set("X-Flintarr-Signature-256", notify.SignPayload(s.webhookSecret, body))
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		log.Printf("rescan webhook failed: %v", err)
-		return
-	}
-	_ = resp.Body.Close()
 }

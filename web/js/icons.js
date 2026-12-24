@@ -41,6 +41,9 @@ const PATHS = {
   sparkles: '<path d="M11 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/><path d="M19 3l.8 2.2L22 6l-2.2.8L19 9l-.8-2.2L16 6l2.2-.8z"/>',
   checkSquare: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 12l4 4 6-7"/>',
   arrowUp: '<path d="M12 20V4m-7 7 7-7 7 7"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-2z"/><path d="M4 17a2 2 0 0 1 2-2h12"/>',
+  music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  server: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/>',
 };
 
 export function icon(name, size = 16, extraClass = '') {

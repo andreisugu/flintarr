@@ -19,6 +19,12 @@ export async function renderSettings(root) {
     api_key: '',
     categories_text: (ci.categories || []).join(', '),
   }));
+  let mediaServers = (cfg.media_servers || []).map((ms) => ({
+    ...ms,
+    api_key: '',
+    sections_text: (ms.section_ids || []).join(', '),
+  }));
+  let rootFolders = (cfg.root_folders || []).map((rf) => ({ ...rf }));
   let breaker = cfg.breaker || {};
   const catalog = cfg.indexer_catalog || [];
   const indexers = { ...(cfg.indexers || {}) };
@@ -521,7 +527,7 @@ export async function renderSettings(root) {
     const compatApps = [
       { label: 'Sonarr (v3/v4)', url: `${origin}/sonarr`, desc: 'TV Shows, Anime, Episodes, Queue & Calendar' },
       { label: 'Radarr (v3/v5)', url: `${origin}/radarr`, desc: 'Movies, Upgrades, Queue & Calendar' },
-      { label: 'Prowlarr (v1 + Torznab)', url: `${origin}/prowlarr`, desc: '8 Built-in Keyless Indexers, Stats, Search & Torznab XML' },
+      { label: 'Prowlarr (v1 + Torznab)', url: `${origin}/prowlarr`, desc: 'Configured Indexers, Stats, Search & Torznab XML' },
       { label: 'Bazarr (v1)', url: `${origin}/bazarr`, desc: 'Subtitles, Missing Counts & Keyless Downloads' },
       { label: 'Seerr / Jellyseerr (v1)', url: `${origin}/seerr`, desc: 'Discover, Search & One-Tap Requests' },
     ];
@@ -571,6 +577,34 @@ export async function renderSettings(root) {
             </div>
           `).join('')}
         </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">${icon('server', 16)} Media Servers (${mediaServers.length})</h3>
+            <div class="card-sub">Notify Jellyfin, Emby, or Plex automatically when media is organized or imported</div>
+          </div>
+          <div class="toolbar-row">
+            <button class="btn btn-secondary btn-sm" id="ms-add-btn">${icon('plus', 13)} Add Server</button>
+            <button class="btn btn-primary btn-sm" id="ms-save-btn">${icon('check', 13)} Save</button>
+          </div>
+        </div>
+        <div id="ms-list" class="item-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">${icon('hardDrive', 16)} Additional Root Folders (${rootFolders.length})</h3>
+            <div class="card-sub">Secondary media directories alongside ${esc(cfg.media_root || '/mnt/media')} · exposed to Movies, Books, Comics, Music &amp; *arr APIs</div>
+          </div>
+          <div class="toolbar-row">
+            <button class="btn btn-secondary btn-sm" id="rf-add-btn">${icon('plus', 13)} Add Root</button>
+            <button class="btn btn-primary btn-sm" id="rf-save-btn">${icon('check', 13)} Save</button>
+          </div>
+        </div>
+        <div id="rf-list" class="item-list"></div>
       </div>
 
       <div class="card">
@@ -731,6 +765,228 @@ export async function renderSettings(root) {
         }
       });
     }
+
+    function drawMediaServers() {
+      const list = body.querySelector('#ms-list');
+      if (!list) return;
+      if (!mediaServers.length) {
+        list.innerHTML = `<div class="muted" style="font-size:13px;padding:6px 2px">No media servers configured yet. Click <strong>Add Server</strong> to trigger real-time Jellyfin, Emby, or Plex refreshes.</div>`;
+        return;
+      }
+      list.innerHTML = mediaServers.map((ms, i) => `
+        <div class="item-card" style="background:var(--surface-2);gap:10px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <label class="switch">
+              <input type="checkbox" data-ms-en="${i}" ${ms.enabled !== false ? 'checked' : ''} />
+              <span class="switch-track"></span>
+            </label>
+            <input class="input" data-ms-name="${i}" value="${esc(ms.name || '')}" placeholder="Server Name (e.g. Jellyfin)" style="flex:1;min-width:150px" />
+            <select class="select" data-ms-type="${i}" style="width:130px">
+              <option value="jellyfin" ${ms.type === 'jellyfin' ? 'selected' : ''}>Jellyfin</option>
+              <option value="emby" ${ms.type === 'emby' ? 'selected' : ''}>Emby</option>
+              <option value="plex" ${ms.type === 'plex' ? 'selected' : ''}>Plex</option>
+            </select>
+            <span id="ms-st-${i}" class="mono muted"></span>
+            <button class="btn btn-secondary btn-sm" data-ms-test="${i}">${icon('zap', 13)} Test</button>
+            <button class="btn btn-ghost btn-icon btn-sm" data-ms-del="${i}" aria-label="Remove media server">${icon('x', 14)}</button>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label>Base URL</label>
+              <input class="input mono" data-ms-url="${i}" value="${esc(ms.url || '')}" placeholder="http://192.168.1.10:8096" />
+            </div>
+            <div class="field">
+              <label>API Key / Token ${ms.api_key_configured ? `<span class="tag tag-downloaded">Saved</span>` : ''}</label>
+              <input class="input mono" type="password" data-ms-key="${i}" value="${esc(ms.api_key || '')}" placeholder="${ms.api_key_configured ? '•••••••• (leave blank to keep)' : 'API Key or X-Plex-Token'}" />
+            </div>
+            <div class="field">
+              <label>Plex Section IDs <span class="muted">(optional, comma-separated)</span></label>
+              <input class="input mono" data-ms-sec="${i}" value="${esc(ms.sections_text || '')}" placeholder="1, 2 (blank = all)" />
+            </div>
+          </div>
+        </div>
+      `).join('');
+
+      list.querySelectorAll('[data-ms-en]').forEach((el) => el.addEventListener('change', () => {
+        mediaServers[Number(el.dataset.msEn)].enabled = el.checked;
+      }));
+      list.querySelectorAll('[data-ms-name]').forEach((el) => el.addEventListener('input', () => {
+        mediaServers[Number(el.dataset.msName)].name = el.value;
+      }));
+      list.querySelectorAll('[data-ms-type]').forEach((el) => el.addEventListener('change', () => {
+        mediaServers[Number(el.dataset.msType)].type = el.value;
+      }));
+      list.querySelectorAll('[data-ms-url]').forEach((el) => el.addEventListener('input', () => {
+        mediaServers[Number(el.dataset.msUrl)].url = el.value;
+      }));
+      list.querySelectorAll('[data-ms-key]').forEach((el) => el.addEventListener('input', () => {
+        mediaServers[Number(el.dataset.msKey)].api_key = el.value;
+      }));
+      list.querySelectorAll('[data-ms-sec]').forEach((el) => el.addEventListener('input', () => {
+        mediaServers[Number(el.dataset.msSec)].sections_text = el.value;
+      }));
+      list.querySelectorAll('[data-ms-del]').forEach((btn) => btn.addEventListener('click', () => {
+        mediaServers.splice(Number(btn.dataset.msDel), 1);
+        drawMediaServers();
+      }));
+      list.querySelectorAll('[data-ms-test]').forEach((btn) => btn.addEventListener('click', async () => {
+        const idx = Number(btn.dataset.msTest);
+        const ms = mediaServers[idx];
+        const stEl = body.querySelector(`#ms-st-${idx}`);
+        btn.disabled = true;
+        if (stEl) stEl.textContent = 'testing…';
+        try {
+          const resp = await api('/api/media-servers/test', {
+            method: 'POST',
+            body: {
+              id: ms.id || '',
+              name: ms.name || '',
+              type: ms.type || 'jellyfin',
+              url: ms.url || '',
+              api_key: ms.api_key || '',
+              section_ids: (ms.sections_text || '').split(',').map((s) => s.trim()).filter(Boolean),
+            },
+          });
+          if (resp.ok) {
+            if (stEl) stEl.innerHTML = `<span style="color:var(--green)">OK ${resp.latency_ms}ms</span>`;
+            toast(`${ms.name || ms.type}: connected (${resp.latency_ms}ms)`, 'ok');
+          } else {
+            if (stEl) stEl.innerHTML = `<span style="color:var(--red)">ERR</span>`;
+            toast(`${ms.name || ms.type}: ${resp.error || 'connection failed'}`, 'err');
+          }
+        } catch (err) {
+          if (stEl) stEl.innerHTML = `<span style="color:var(--red)">ERR</span>`;
+          toast(err.message, 'err');
+        } finally {
+          btn.disabled = false;
+        }
+      }));
+    }
+
+    drawMediaServers();
+
+    body.querySelector('#ms-add-btn')?.addEventListener('click', () => {
+      mediaServers.push({
+        id: '',
+        name: '',
+        type: 'jellyfin',
+        url: '',
+        api_key: '',
+        api_key_configured: false,
+        sections_text: '',
+        enabled: true,
+      });
+      drawMediaServers();
+    });
+
+    body.querySelector('#ms-save-btn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const payload = mediaServers
+          .filter((ms) => (ms.url || '').trim())
+          .map((ms) => {
+            const out = {
+              id: ms.id || '',
+              name: (ms.name || '').trim(),
+              type: ms.type || 'jellyfin',
+              url: (ms.url || '').trim(),
+              section_ids: (ms.sections_text || '').split(',').map((s) => s.trim()).filter(Boolean),
+              enabled: ms.enabled !== false,
+            };
+            if ((ms.api_key || '').trim()) out.api_key = ms.api_key.trim();
+            return out;
+          });
+        const resp = await api('/api/settings', { method: 'PUT', body: { media_servers: payload } });
+        mediaServers = (resp.media_servers || []).map((ms) => ({
+          ...ms,
+          api_key: '',
+          sections_text: (ms.section_ids || []).join(', '),
+        }));
+        cfg.media_servers = resp.media_servers || [];
+        toast(`Saved ${mediaServers.length} media server(s)`, 'ok');
+        renderSection();
+      } catch (err) {
+        toast(`Save failed: ${err.message}`, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    function drawRootFolders() {
+      const list = body.querySelector('#rf-list');
+      if (!list) return;
+      if (!rootFolders.length) {
+        list.innerHTML = `<div class="muted" style="font-size:13px;padding:6px 2px">No extra root folders configured yet. Click <strong>Add Root</strong> to add a secondary drive or NAS share.</div>`;
+        return;
+      }
+      const mtOpts = [
+        ['', 'All Media Types'],
+        ['movie', 'Movies'],
+        ['anime', 'Anime'],
+        ['shows', 'TV Shows'],
+        ['book', 'Books'],
+        ['comic', 'Comics'],
+        ['music', 'Music'],
+      ];
+      list.innerHTML = rootFolders.map((rf, i) => `
+        <div class="item-card" style="background:var(--surface-2);gap:10px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <input class="input mono" data-rf-path="${i}" value="${esc(rf.path || '')}" placeholder="/mnt/nas-secondary" style="flex:2;min-width:180px" />
+            <input class="input" data-rf-label="${i}" value="${esc(rf.label || '')}" placeholder="Label (e.g. 4K Drive)" style="flex:1;min-width:130px" />
+            <select class="select" data-rf-type="${i}" style="width:150px">
+              ${mtOpts.map(([v, l]) => `<option value="${v}" ${(rf.media_type || '') === v ? 'selected' : ''}>${l}</option>`).join('')}
+            </select>
+            <button class="btn btn-ghost btn-icon btn-sm" data-rf-del="${i}" aria-label="Remove root folder">${icon('x', 14)}</button>
+          </div>
+        </div>
+      `).join('');
+
+      list.querySelectorAll('[data-rf-path]').forEach((el) => el.addEventListener('input', () => {
+        rootFolders[Number(el.dataset.rfPath)].path = el.value;
+      }));
+      list.querySelectorAll('[data-rf-label]').forEach((el) => el.addEventListener('input', () => {
+        rootFolders[Number(el.dataset.rfLabel)].label = el.value;
+      }));
+      list.querySelectorAll('[data-rf-type]').forEach((el) => el.addEventListener('change', () => {
+        rootFolders[Number(el.dataset.rfType)].media_type = el.value;
+      }));
+      list.querySelectorAll('[data-rf-del]').forEach((btn) => btn.addEventListener('click', () => {
+        rootFolders.splice(Number(btn.dataset.rfDel), 1);
+        drawRootFolders();
+      }));
+    }
+
+    drawRootFolders();
+
+    body.querySelector('#rf-add-btn')?.addEventListener('click', () => {
+      rootFolders.push({ id: '', path: '', label: '', media_type: '' });
+      drawRootFolders();
+    });
+
+    body.querySelector('#rf-save-btn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const payload = rootFolders
+          .filter((rf) => (rf.path || '').trim())
+          .map((rf) => ({
+            id: rf.id || '',
+            path: (rf.path || '').trim(),
+            label: (rf.label || '').trim(),
+            media_type: rf.media_type || '',
+          }));
+        const resp = await api('/api/settings', { method: 'PUT', body: { root_folders: payload } });
+        rootFolders = (resp.root_folders || []).map((rf) => ({ ...rf }));
+        cfg.root_folders = resp.root_folders || [];
+        toast(`Saved ${rootFolders.length} root folder(s)`, 'ok');
+        renderSection();
+      } catch (err) {
+        toast(`Save failed: ${err.message}`, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    });
   }
 
   root.innerHTML = `

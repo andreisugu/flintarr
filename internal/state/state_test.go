@@ -298,6 +298,89 @@ func TestMediaItemCRUDAndMultipleTypes(t *testing.T) {
 	}
 }
 
+func TestMediaServersAndRootFoldersPersistence(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "state.json")
+	st := NewStore(p)
+
+	// DefaultData must initialize both collections as non-nil empty slices.
+	initial := st.Snapshot()
+	if initial.MediaServers == nil {
+		t.Fatal("MediaServers should be non-nil by default")
+	}
+	if initial.RootFolders == nil {
+		t.Fatal("RootFolders should be non-nil by default")
+	}
+
+	if _, err := st.Mutate(func(d *Data) error {
+		d.MediaServers = []MediaServerConfig{{
+			ID:         "srv-1",
+			Name:       "Home Jellyfin",
+			Type:       "jellyfin",
+			URL:        "https://jellyfin.example.example",
+			APIKey:     "secret-token",
+			SectionIDs: []string{"sec-movies", "sec-shows"},
+			Enabled:    true,
+		}}
+		d.RootFolders = []RootFolder{{
+			ID:        "rf-1",
+			Path:      "/mnt/media/Books",
+			Label:     "Books",
+			MediaType: "book",
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Snapshot must deep-copy SectionIDs and RootFolders.
+	snap := st.Snapshot()
+	if len(snap.MediaServers) != 1 || len(snap.MediaServers[0].SectionIDs) != 2 {
+		t.Fatalf("unexpected snapshot media servers: %+v", snap.MediaServers)
+	}
+	snap.MediaServers[0].SectionIDs[0] = "mutated"
+	snap.RootFolders[0].Path = "/mutated"
+	after := st.Snapshot()
+	if after.MediaServers[0].SectionIDs[0] != "sec-movies" {
+		t.Errorf("Snapshot leaked MediaServers.SectionIDs slice: %q", after.MediaServers[0].SectionIDs[0])
+	}
+	if after.RootFolders[0].Path != "/mnt/media/Books" {
+		t.Errorf("Snapshot leaked RootFolders slice: %q", after.RootFolders[0].Path)
+	}
+
+	// Reload from disk to verify round-trip persistence.
+	st2 := NewStore(p)
+	got := st2.Snapshot()
+	if len(got.MediaServers) != 1 {
+		t.Fatalf("media servers after reload = %d, want 1", len(got.MediaServers))
+	}
+	srv := got.MediaServers[0]
+	if srv.ID != "srv-1" || srv.Name != "Home Jellyfin" || srv.Type != "jellyfin" ||
+		srv.URL != "https://jellyfin.example.example" || srv.APIKey != "secret-token" || !srv.Enabled {
+		t.Errorf("MediaServerConfig did not round-trip: %+v", srv)
+	}
+	if len(srv.SectionIDs) != 2 || srv.SectionIDs[0] != "sec-movies" || srv.SectionIDs[1] != "sec-shows" {
+		t.Errorf("SectionIDs did not round-trip: %+v", srv.SectionIDs)
+	}
+	if len(got.RootFolders) != 1 {
+		t.Fatalf("root folders after reload = %d, want 1", len(got.RootFolders))
+	}
+	rf := got.RootFolders[0]
+	if rf.ID != "rf-1" || rf.Path != "/mnt/media/Books" || rf.Label != "Books" || rf.MediaType != "book" {
+		t.Errorf("RootFolder did not round-trip: %+v", rf)
+	}
+
+	// Loading legacy state without these fields should still yield non-nil slices.
+	legacyPath := filepath.Join(t.TempDir(), "legacy.json")
+	if err := os.WriteFile(legacyPath, []byte(`{"wanted_movies":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st3 := NewStore(legacyPath)
+	legacySnap := st3.Snapshot()
+	if legacySnap.MediaServers == nil || legacySnap.RootFolders == nil {
+		t.Errorf("legacy load should initialize MediaServers/RootFolders as non-nil")
+	}
+}
+
 func TestDefaultProfilesIncludeMovie1080p(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "state.json")
 	st := NewStore(p)

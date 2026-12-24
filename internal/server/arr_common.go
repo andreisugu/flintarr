@@ -784,14 +784,57 @@ func (s *Server) arrRootFolders(app string) []map[string]any {
 		list = []rf{{1, "Shows"}, {2, "Anime"}}
 	}
 	out := make([]map[string]any, 0, len(list))
+	seenPaths := make(map[string]bool, len(list)+4)
+	nextID := 1
 	for _, r := range list {
+		p := root + "/" + r.sub
+		seenPaths[filepath.Clean(p)] = true
 		out = append(out, map[string]any{
 			"id":              r.id,
-			"path":            root + "/" + r.sub,
+			"path":            p,
 			"accessible":      disk.Mounted,
 			"freeSpace":       int64(disk.FreeBytes),
 			"unmappedFolders": []any{},
 		})
+		if r.id >= nextID {
+			nextID = r.id + 1
+		}
+	}
+	if s.stateStore != nil {
+		for _, rf := range s.stateStore.Snapshot().RootFolders {
+			p := filepath.Clean(strings.TrimSpace(rf.Path))
+			if p == "" || p == "." || seenPaths[p] {
+				continue
+			}
+			mt := strings.ToLower(strings.TrimSpace(rf.MediaType))
+			if app == "radarr" {
+				if mt != "" && mt != "movie" {
+					continue
+				}
+			} else {
+				if mt != "" && mt != "shows" && mt != "anime" {
+					continue
+				}
+			}
+			seenPaths[p] = true
+			accessible := false
+			if st, err := os.Stat(p); err == nil && st.IsDir() {
+				accessible = true
+			}
+			rfDisk := scanner.StatDisk(p)
+			freeSpace := int64(rfDisk.FreeBytes)
+			if freeSpace == 0 && accessible {
+				freeSpace = int64(disk.FreeBytes)
+			}
+			out = append(out, map[string]any{
+				"id":              nextID,
+				"path":            p,
+				"accessible":      accessible,
+				"freeSpace":       freeSpace,
+				"unmappedFolders": []any{},
+			})
+			nextID++
+		}
 	}
 	return out
 }

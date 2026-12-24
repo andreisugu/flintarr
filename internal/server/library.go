@@ -69,6 +69,9 @@ func (s *Server) libraryDownloadDir(spec library.TypeSpec, item library.MediaIte
 	if folder == "" {
 		return ""
 	}
+	if root := strings.TrimRight(strings.TrimSpace(item.RootPath), "/"); root != "" {
+		return root + "/" + spec.SubDir + "/" + folder
+	}
 	if s.store != nil {
 		if spec.Type == library.TypeMovie {
 			if dir, err := s.store.MovieDownloadDir(folder); err == nil {
@@ -333,7 +336,12 @@ func (s *Server) handleListLibraryItems(w http.ResponseWriter, r *http.Request) 
 
 	views := make([]LibraryItemView, 0, len(items))
 	for _, item := range items {
-		files := diskFilesFromScan(scan, spec, item)
+		var files []library.DiskFile
+		if strings.TrimSpace(item.RootPath) != "" {
+			files = library.ScanItemFiles(s.mediaMountRoot, spec, item)
+		} else {
+			files = diskFilesFromScan(scan, spec, item)
+		}
 		views = append(views, s.buildLibraryItemView(spec, item, files, torrents))
 	}
 	untracked := untrackedFromScan(scan, trackedKeysForItems(items))
@@ -358,6 +366,7 @@ type libraryAddRequest struct {
 	MustContain     []string                   `json:"must_contain"`
 	MustNotContain  []string                   `json:"must_not_contain"`
 	ExternalIDs     map[string]json.RawMessage `json:"external_ids"`
+	RootPath        string                     `json:"root_path"`
 	IMDbID          string                     `json:"imdb_id"`
 	AniListID       json.RawMessage            `json:"anilist_id"`
 	PosterURL       string                     `json:"poster_url"`
@@ -460,6 +469,10 @@ func (s *Server) addLibraryItemFromRequest(ctx context.Context, spec library.Typ
 	if folder == "" {
 		folder = library.Slug(spec.Type, title, req.Year)
 	}
+	rootPath, err := cleanRootPath(req.RootPath)
+	if err != nil {
+		return library.MediaItem{}, LibraryItemView{}, nil, "", &libraryRequestError{status: http.StatusBadRequest, msg: err.Error()}
+	}
 	item := library.MediaItem{
 		ID:              library.Slug(spec.Type, title, req.Year),
 		Type:            spec.Type,
@@ -475,6 +488,7 @@ func (s *Server) addLibraryItemFromRequest(ctx context.Context, spec library.Typ
 		MustContain:     cleanStrings(req.MustContain),
 		MustNotContain:  cleanStrings(req.MustNotContain),
 		ExternalIDs:     normalizeExternalIDs(req.ExternalIDs, req.IMDbID, parseAniListIDRaw(req.AniListID)),
+		RootPath:        rootPath,
 		PosterURL:       strings.TrimSpace(req.PosterURL),
 		Overview:        strings.TrimSpace(req.Overview),
 		Rating:          req.Rating,
@@ -594,6 +608,23 @@ type libraryUpdateRequest struct {
 	MustNotContain  *[]string `json:"must_not_contain"`
 	Notes           *string   `json:"notes"`
 	Folder          *string   `json:"folder"`
+	RootPath        *string   `json:"root_path"`
+}
+
+func cleanRootPath(raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "", nil
+	}
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", fmt.Errorf("invalid root_path: parent directory traversal is not allowed")
+		}
+	}
+	if !filepath.IsAbs(p) && !strings.HasPrefix(p, "/") {
+		return "", fmt.Errorf("invalid root_path: must be an absolute path")
+	}
+	return filepath.Clean(p), nil
 }
 
 func (s *Server) applyLibraryUpdate(spec library.TypeSpec, id string, req libraryUpdateRequest) (library.MediaItem, error) {
@@ -640,6 +671,13 @@ func (s *Server) applyLibraryUpdate(spec library.TypeSpec, id string, req librar
 			if v := strings.TrimSpace(*req.Folder); v != "" {
 				it.Folder = v
 			}
+		}
+		if req.RootPath != nil {
+			rp, err := cleanRootPath(*req.RootPath)
+			if err != nil {
+				return &libraryRequestError{status: http.StatusBadRequest, msg: err.Error()}
+			}
+			it.RootPath = rp
 		}
 		return nil
 	})
@@ -1241,7 +1279,7 @@ func (s *Server) handleLibraryRenameExecute(w http.ResponseWriter, r *http.Reque
 		errs = []string{}
 	}
 	if renamed > 0 {
-		go s.triggerRescanWebhook()
+		go s.triggerRescanWithPath(filepath.Join(library.EffectiveRoot(s.mediaMountRoot, item), spec.SubDir, item.Folder))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":              len(errs) == 0,

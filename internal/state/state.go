@@ -124,6 +124,23 @@ type CustomIndexer struct {
 	Enabled    bool     `json:"enabled"`
 }
 
+type MediaServerConfig struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Type       string   `json:"type"` // "jellyfin" | "emby" | "plex"
+	URL        string   `json:"url"`
+	APIKey     string   `json:"api_key,omitempty"`
+	SectionIDs []string `json:"section_ids,omitempty"`
+	Enabled    bool     `json:"enabled"`
+}
+
+type RootFolder struct {
+	ID        string `json:"id"`
+	Path      string `json:"path"`
+	Label     string `json:"label,omitempty"`
+	MediaType string `json:"media_type,omitempty"` // "" (any) | "anime" | "shows" | "movie" | "book" | "comic" | "music"
+}
+
 type Data struct {
 	APIKey                string                 `json:"api_key,omitempty"`
 	CompatIDs             map[string]int         `json:"compat_ids,omitempty"`
@@ -138,6 +155,8 @@ type Data struct {
 	Blocklist             []BlocklistEntry       `json:"blocklist"`
 	WantedMovies          []WantedMovie          `json:"wanted_movies"`
 	MediaItems            []library.MediaItem    `json:"media_items,omitempty"`
+	MediaServers          []MediaServerConfig    `json:"media_servers,omitempty"`
+	RootFolders           []RootFolder           `json:"root_folders,omitempty"`
 	AutoCleanCompleted    bool                   `json:"auto_clean_completed"`
 	AutoOrganizeCompleted bool                   `json:"auto_organize_completed"`
 }
@@ -245,6 +264,8 @@ func DefaultData() Data {
 		Blocklist:          []BlocklistEntry{},
 		WantedMovies:       []WantedMovie{},
 		MediaItems:         []library.MediaItem{},
+		MediaServers:       []MediaServerConfig{},
+		RootFolders:        []RootFolder{},
 		AutoCleanCompleted: true,
 	}
 }
@@ -295,6 +316,12 @@ func (s *Store) load() error {
 	}
 	if d.MediaItems == nil {
 		d.MediaItems = []library.MediaItem{}
+	}
+	if d.MediaServers == nil {
+		d.MediaServers = []MediaServerConfig{}
+	}
+	if d.RootFolders == nil {
+		d.RootFolders = []RootFolder{}
 	}
 	if d.CompatIDs == nil {
 		d.CompatIDs = map[string]int{}
@@ -456,6 +483,19 @@ func (s *Store) Snapshot() Data {
 	cp.Blocklist = append([]BlocklistEntry(nil), s.data.Blocklist...)
 	cp.WantedMovies = append([]WantedMovie(nil), s.data.WantedMovies...)
 	cp.MediaItems = copyMediaItems(s.data.MediaItems)
+	if s.data.MediaServers != nil {
+		cp.MediaServers = make([]MediaServerConfig, len(s.data.MediaServers))
+		for i, ms := range s.data.MediaServers {
+			ms.SectionIDs = append([]string(nil), ms.SectionIDs...)
+			cp.MediaServers[i] = ms
+		}
+	} else {
+		cp.MediaServers = []MediaServerConfig{}
+	}
+	cp.RootFolders = append([]RootFolder(nil), s.data.RootFolders...)
+	if cp.RootFolders == nil {
+		cp.RootFolders = []RootFolder{}
+	}
 	return cp
 }
 

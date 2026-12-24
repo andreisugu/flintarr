@@ -34,12 +34,12 @@ func TestDefaultRegistryAndCustomType(t *testing.T) {
 		t.Fatal("DefaultRegistry() returned nil")
 	}
 
-	bookType := MediaType("book")
+	bookType := MediaType("podcast")
 	bookSpec := TypeSpec{
 		Type:              bookType,
-		Label:             "Books",
-		Singular:          "Book",
-		SubDir:            "Books",
+		Label:             "Podcasts",
+		Singular:          "Podcast",
+		SubDir:            "Podcasts",
 		Extensions:        []string{".epub", ".pdf"},
 		SidecarExtensions: []string{".nfo"},
 		SupportsSubtitles: false,
@@ -61,8 +61,8 @@ func TestDefaultRegistryAndCustomType(t *testing.T) {
 	Register(bookSpec)
 
 	got, ok := GetSpec(bookType)
-	if !ok || got.Label != "Books" || !reflect.DeepEqual(got.Extensions, []string{".epub", ".pdf"}) {
-		t.Fatalf("GetSpec(book) = (%+v, %v), want registered book spec", got, ok)
+	if !ok || got.Label != "Podcasts" || !reflect.DeepEqual(got.Extensions, []string{".epub", ".pdf"}) {
+		t.Fatalf("GetSpec(podcast) = (%+v, %v), want registered podcast spec", got, ok)
 	}
 	if got.FormatSearchQuery(MediaItem{Title: "Dune"}) != "book:Dune" {
 		t.Fatalf("custom FormatSearchQuery failed")
@@ -76,21 +76,21 @@ func TestDefaultRegistryAndCustomType(t *testing.T) {
 	if !sort.StringsAreSorted(types) {
 		t.Fatalf("AllSpecs not sorted: %v", types)
 	}
-	var foundBook, foundMovie bool
+	var discovered = map[MediaType]bool{}
 	for _, s := range all {
-		if s.Type == bookType {
-			foundBook = true
-		}
-		if s.Type == TypeMovie {
-			foundMovie = true
-		}
+		discovered[s.Type] = true
 	}
-	if !foundBook || !foundMovie {
-		t.Fatalf("AllSpecs missing registered types: %v", types)
+	if !discovered[bookType] {
+		t.Fatalf("AllSpecs missing custom registered type: %v", types)
+	}
+	for _, builtin := range []MediaType{TypeMovie, TypeBook, TypeComic, TypeMusic} {
+		if !discovered[builtin] {
+			t.Fatalf("AllSpecs missing built-in type %q: %v", builtin, types)
+		}
 	}
 
 	root := t.TempDir()
-	bookPath := filepath.Join(root, "Books", "Dune (1965)", "Dune - 720p.epub")
+	bookPath := filepath.Join(root, "Podcasts", "Dune (1965)", "Dune - 720p.epub")
 	writeTestFile(t, bookPath, "epub")
 	index := ScanTypeDir(root, bookSpec)
 	files := index[NormalizeTitle("Dune (1965)")]
@@ -460,5 +460,212 @@ func TestScanItemFilesFolderFirstAndFallback(t *testing.T) {
 		Folder: "../escape",
 	}); len(got) != 0 {
 		t.Fatalf("ScanItemFiles traversal = %+v, want empty", got)
+	}
+}
+
+func TestBuiltinMediaTypeSpecs(t *testing.T) {
+	cases := []struct {
+		mediaType         MediaType
+		label             string
+		singular          string
+		subDir            string
+		extensions        []string
+		sidecars          []string
+		supportsSubtitles bool
+		supportsCalendar  bool
+		supportsUpgrades  bool
+		defaultQuality    string
+	}{
+		{
+			TypeBook, "Books", "Book", "Books",
+			[]string{".epub", ".pdf", ".mobi", ".azw3", ".cbz", ".cbr", ".m4b"},
+			[]string{".opf", ".jpg", ".jpeg", ".png", ".nfo"},
+			false, false, false, "",
+		},
+		{
+			TypeComic, "Comics", "Comic", "Comics",
+			[]string{".cbz", ".cbr", ".cb7", ".pdf", ".epub"},
+			[]string{".xml", ".nfo", ".jpg", ".png"},
+			false, false, false, "",
+		},
+		{
+			TypeMusic, "Music", "Album", "Music",
+			[]string{".flac", ".mp3", ".m4a", ".opus", ".ogg", ".wav", ".alac"},
+			[]string{".lrc", ".jpg", ".jpeg", ".png", ".cue", ".nfo"},
+			false, false, true, "flac",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.mediaType), func(t *testing.T) {
+			spec, ok := GetSpec(tc.mediaType)
+			if !ok {
+				t.Fatalf("GetSpec(%q) returned not found", tc.mediaType)
+			}
+			if spec.Type != tc.mediaType || spec.Label != tc.label || spec.Singular != tc.singular || spec.SubDir != tc.subDir {
+				t.Fatalf("unexpected spec metadata: %+v", spec)
+			}
+			if !reflect.DeepEqual(spec.Extensions, tc.extensions) {
+				t.Errorf("Extensions = %v, want %v", spec.Extensions, tc.extensions)
+			}
+			if !reflect.DeepEqual(spec.SidecarExtensions, tc.sidecars) {
+				t.Errorf("SidecarExtensions = %v, want %v", spec.SidecarExtensions, tc.sidecars)
+			}
+			if spec.SupportsSubtitles != tc.supportsSubtitles ||
+				spec.SupportsCalendar != tc.supportsCalendar ||
+				spec.SupportsUpgrades != tc.supportsUpgrades {
+				t.Errorf("support flags = (%v, %v, %v)", spec.SupportsSubtitles, spec.SupportsCalendar, spec.SupportsUpgrades)
+			}
+			if spec.DefaultQuality != tc.defaultQuality {
+				t.Errorf("DefaultQuality = %q, want %q", spec.DefaultQuality, tc.defaultQuality)
+			}
+			if spec.FormatFolder == nil || spec.FormatFilename == nil || spec.FormatSearchQuery == nil {
+				t.Fatal("formatters must be non-nil")
+			}
+			if got := spec.FormatFolder("Some: Title", 2001); got != "Some - Title (2001)" {
+				t.Errorf("FormatFolder = %q, want %q", got, "Some - Title (2001)")
+			}
+			if got := spec.FormatFolder("Some Title", 0); got != "Some Title" {
+				t.Errorf("FormatFolder without year = %q", got)
+			}
+		})
+	}
+	book, _ := GetSpec(TypeBook)
+	if got := book.FormatFolder("Dune", 1965); got != "Dune (1965)" {
+		t.Errorf("book FormatFolder = %q", got)
+	}
+	if got := book.FormatSearchQuery(MediaItem{Title: "Dune", Year: 1965}); got != "Dune 1965" {
+		t.Errorf("book FormatSearchQuery with year = %q", got)
+	}
+	if got := book.FormatSearchQuery(MediaItem{Title: "Dune"}); got != "Dune" {
+		t.Errorf("book FormatSearchQuery without year = %q", got)
+	}
+	comic, _ := GetSpec(TypeComic)
+	if got := comic.FormatSearchQuery(MediaItem{Title: "Saga", Year: 2012}); got != "Saga" {
+		t.Errorf("comic FormatSearchQuery = %q", got)
+	}
+	music, _ := GetSpec(TypeMusic)
+	if got := music.FormatSearchQuery(MediaItem{Title: "In Rainbows", Year: 2007}); got != "In Rainbows 2007" {
+		t.Errorf("music FormatSearchQuery with year = %q", got)
+	}
+	if got := music.FormatSearchQuery(MediaItem{Title: "In Rainbows"}); got != "In Rainbows" {
+		t.Errorf("music FormatSearchQuery without year = %q", got)
+	}
+}
+
+func TestNewMediaTypeScanning(t *testing.T) {
+	root := t.TempDir()
+	book, _ := GetSpec(TypeBook)
+	comic, _ := GetSpec(TypeComic)
+	music, _ := GetSpec(TypeMusic)
+
+	bookDir := filepath.Join(root, "Books", "Dune (1965)")
+	writeTestFile(t, filepath.Join(bookDir, "Dune.epub"), "book")
+	writeTestFile(t, filepath.Join(bookDir, "Dune.opf"), "opf")
+	writeTestFile(t, filepath.Join(bookDir, "Dune.nfo"), "nfo")
+	writeTestFile(t, filepath.Join(bookDir, "Dune.mobi"), "mobi")
+	bookIndex := ScanTypeDir(root, book)
+	bookFiles := bookIndex[NormalizeTitle("Dune (1965)")]
+	if len(bookFiles) != 2 {
+		t.Fatalf("book files = %+v, want 2", bookFiles)
+	}
+	if bookFiles[0].Filename != "Dune.epub" || !reflect.DeepEqual(bookFiles[0].Sidecars, []string{"Dune (1965)/Dune.nfo", "Dune (1965)/Dune.opf"}) {
+		t.Errorf("book epub = %+v", bookFiles[0])
+	}
+	if bookFiles[1].Filename != "Dune.mobi" {
+		t.Errorf("book mobi = %+v", bookFiles[1])
+	}
+
+	comicDir := filepath.Join(root, "Comics", "Saga (2012)")
+	writeTestFile(t, filepath.Join(comicDir, "Saga 001.cbz"), "comic")
+	writeTestFile(t, filepath.Join(comicDir, "Saga 001.xml"), "xml")
+	comicIndex := ScanTypeDir(root, comic)
+	comicFiles := comicIndex[NormalizeTitle("Saga (2012)")]
+	if len(comicFiles) != 1 {
+		t.Fatalf("comic files = %+v, want 1", comicFiles)
+	}
+	if comicFiles[0].Filename != "Saga 001.cbz" || !reflect.DeepEqual(comicFiles[0].Sidecars, []string{"Saga (2012)/Saga 001.xml"}) {
+		t.Errorf("comic cbz = %+v", comicFiles[0])
+	}
+
+	musicDir := filepath.Join(root, "Music", "In Rainbows (2007)")
+	writeTestFile(t, filepath.Join(musicDir, "01 - 15 Step.flac"), "track1")
+	writeTestFile(t, filepath.Join(musicDir, "02 - Bodysnatchers.mp3"), "track2")
+	writeTestFile(t, filepath.Join(musicDir, "01 - 15 Step.lrc"), "lyrics")
+	writeTestFile(t, filepath.Join(musicDir, "cover.jpg"), "cover")
+	musicIndex := ScanTypeDir(root, music)
+	musicFiles := musicIndex[NormalizeTitle("In Rainbows (2007)")]
+	if len(musicFiles) != 2 {
+		t.Fatalf("music files = %+v, want 2", musicFiles)
+	}
+	if musicFiles[0].Filename != "01 - 15 Step.flac" || !reflect.DeepEqual(musicFiles[0].Sidecars, []string{"In Rainbows (2007)/01 - 15 Step.lrc"}) {
+		t.Errorf("music flac = %+v", musicFiles[0])
+	}
+	if musicFiles[1].Filename != "02 - Bodysnatchers.mp3" {
+		t.Errorf("music mp3 = %+v", musicFiles[1])
+	}
+}
+
+func TestNewMediaTypeFormatFilename(t *testing.T) {
+	book, _ := GetSpec(TypeBook)
+	if got := book.FormatFilename(MediaItem{Title: "Dune", Year: 1965}, DiskFile{Filename: "source.epub"}); got != "Dune (1965).epub" {
+		t.Errorf("book FormatFilename = %q", got)
+	}
+	if got := book.FormatFilename(MediaItem{Title: "Dune"}, DiskFile{Filename: "source.epub"}); got != "Dune.epub" {
+		t.Errorf("book FormatFilename without year = %q", got)
+	}
+
+	comic, _ := GetSpec(TypeComic)
+	if got := comic.FormatFilename(MediaItem{Title: "Saga", Year: 2012}, DiskFile{Filename: "Saga: 001?.cbz"}); got != "Saga - 001.cbz" {
+		t.Errorf("comic FormatFilename = %q", got)
+	}
+
+	music, _ := GetSpec(TypeMusic)
+	track1 := music.FormatFilename(MediaItem{Title: "In Rainbows", Year: 2007}, DiskFile{Filename: "01 - 15 Step.flac"})
+	track2 := music.FormatFilename(MediaItem{Title: "In Rainbows", Year: 2007}, DiskFile{Filename: "02 - Bodysnatchers.flac"})
+	if track1 != "01 - 15 Step.flac" || track2 != "02 - Bodysnatchers.flac" {
+		t.Errorf("music FormatFilename = (%q, %q)", track1, track2)
+	}
+	if track1 == track2 {
+		t.Fatal("music FormatFilename must not collapse multi-track albums into one filename")
+	}
+	if got := music.FormatFilename(MediaItem{Title: "In Rainbows", Year: 2007}, DiskFile{Filename: "03: Weird/Track.mp3"}); got != "03 - WeirdTrack.mp3" {
+		t.Errorf("music sanitized FormatFilename = %q", got)
+	}
+}
+
+func TestEffectiveRootAndMultiRootScan(t *testing.T) {
+	defaultRoot := t.TempDir()
+	secondaryRoot := t.TempDir()
+	spec, _ := GetSpec(TypeBook)
+
+	if got := EffectiveRoot(defaultRoot, MediaItem{}); got != defaultRoot {
+		t.Errorf("EffectiveRoot default = %q, want %q", got, defaultRoot)
+	}
+	if got := EffectiveRoot(defaultRoot, MediaItem{RootPath: "   "}); got != defaultRoot {
+		t.Errorf("EffectiveRoot whitespace = %q, want %q", got, defaultRoot)
+	}
+	if got := EffectiveRoot(defaultRoot, MediaItem{RootPath: "  " + secondaryRoot + "  "}); got != secondaryRoot {
+		t.Errorf("EffectiveRoot override = %q, want %q", got, secondaryRoot)
+	}
+
+	writeTestFile(t, filepath.Join(defaultRoot, "Books", "Dune (1965)", "Dune.epub"), "default")
+	writeTestFile(t, filepath.Join(secondaryRoot, "Books", "Dune (1965)", "Dune.epub"), "secondary")
+	writeTestFile(t, filepath.Join(secondaryRoot, "Books", "Neuromancer (1984)", "Neuromancer.epub"), "secondary-only")
+
+	item := MediaItem{Type: TypeBook, Title: "Dune", Year: 1965, Folder: "Dune (1965)", RootPath: secondaryRoot}
+	if root := EffectiveRoot(defaultRoot, item); root != secondaryRoot {
+		t.Fatalf("EffectiveRoot(item) = %q", root)
+	}
+	files := ScanItemFiles(defaultRoot, spec, item)
+	if len(files) != 1 || files[0].Size != int64(len("secondary")) {
+		t.Fatalf("ScanItemFiles multi-root = %+v, want secondary file", files)
+	}
+
+	fallbackItem := MediaItem{Type: TypeBook, Title: "Neuromancer", Year: 1984, RootPath: secondaryRoot}
+	if files := ScanItemFiles(defaultRoot, spec, fallbackItem); len(files) != 1 || files[0].RelPath != "Neuromancer (1984)/Neuromancer.epub" {
+		t.Fatalf("ScanItemFiles multi-root fallback = %+v", files)
+	}
+	if files := ScanItemFiles(defaultRoot, spec, MediaItem{Type: TypeBook, Title: "Neuromancer", Year: 1984}); len(files) != 0 {
+		t.Fatalf("ScanItemFiles default root should not see secondary item: %+v", files)
 	}
 }

@@ -19,7 +19,9 @@ type MediaType string
 
 const (
 	TypeMovie MediaType = "movie"
-	// Extensible for future types: TypeBook = "book", TypeMusic = "music"
+	TypeBook  MediaType = "book"
+	TypeComic MediaType = "comic"
+	TypeMusic MediaType = "music"
 )
 
 type MediaItem struct {
@@ -37,6 +39,7 @@ type MediaItem struct {
 	MustContain     []string          `json:"must_contain,omitempty"`
 	MustNotContain  []string          `json:"must_not_contain,omitempty"`
 	ExternalIDs     map[string]string `json:"external_ids,omitempty"` // e.g. "imdb", "anilist", "isbn", "mbid"
+	RootPath        string            `json:"root_path,omitempty"`    // optional override root directory (empty uses default mediaMountRoot)
 	PosterURL       string            `json:"poster_url,omitempty"`
 	Overview        string            `json:"overview,omitempty"`
 	Rating          float64           `json:"rating,omitempty"`
@@ -458,11 +461,20 @@ func safeJoin(base, folder string) (string, bool) {
 	return target, true
 }
 
+// EffectiveRoot returns item.RootPath when set (trimmed), otherwise defaultRoot.
+func EffectiveRoot(defaultRoot string, item MediaItem) string {
+	if root := strings.TrimSpace(item.RootPath); root != "" {
+		return root
+	}
+	return defaultRoot
+}
+
 // ScanItemFiles returns the disk files belonging to item. It checks the item's
 // explicit folder first, then falls back to a normalized title lookup over the
 // full type directory.
 func ScanItemFiles(mediaMountRoot string, spec TypeSpec, item MediaItem) []DiskFile {
-	base := filepath.Join(mediaMountRoot, spec.SubDir)
+	root := EffectiveRoot(mediaMountRoot, item)
+	base := filepath.Join(root, spec.SubDir)
 	mediaExts := extensionSet(spec.Extensions)
 	sidecarExts := extensionSet(spec.SidecarExtensions)
 	if len(mediaExts) == 0 {
@@ -487,7 +499,7 @@ func ScanItemFiles(mediaMountRoot string, spec TypeSpec, item MediaItem) []DiskF
 		}
 	}
 
-	index := ScanTypeDir(mediaMountRoot, spec)
+	index := ScanTypeDir(root, spec)
 	var keys []string
 	if item.Folder != "" {
 		keys = append(keys, NormalizeTitle(item.Folder))

@@ -18,7 +18,7 @@ Every milestone must preserve these hard constraints:
 
 ---
 
-## Milestone 1 — Broad Self-Hosting Adoption (Storage, qBittorrent, Private Torznab)
+## Milestone 1 — Broad Self-Hosting Adoption (Storage, qBittorrent, Private Torznab) — Completed (`v1.2.0`)
 
 Milestone 1 removes the three biggest adoption blockers for self-hosters outside router/WebDAV + Transmission setups. It is delivered in **three separate, independently testable steps**:
 
@@ -65,7 +65,7 @@ Unlock private trackers and make built-in search/parsing measurably more resilie
 
 ---
 
-## Milestone 2 — Zero-Friction Migration, Quality Gates & Packaging
+## Milestone 2 — Zero-Friction Migration, Quality Gates & Packaging — Completed (`v1.2.0`)
 
 - **CI Performance & Footprint Budget Gate:** Automated CI check enforcing static binary size ceiling, cold startup latency, and RSS memory ceiling against a synthetic 500-show + 2,000-movie library.
 - **`flintarr import` CLI subcommand:** One-shot import from existing Sonarr (`--sonarr-url`) and Radarr (`--radarr-url`) instances using their API keys, mapping monitored status, quality profiles, and folders directly into `watchlist.yml` and `flintarr-state.json`.
@@ -75,12 +75,12 @@ Unlock private trackers and make built-in search/parsing measurably more resilie
 
 ---
 
-## Milestone 3 — Unified Media Library Expansion & Ecosystem Depth
+## Milestone 3 — Unified Media Library Expansion & Ecosystem Depth — Completed
 
-- **Additional `internal/library` media types:** Leverage the `TypeSpec` registry to support Books/Ebooks, Comics/Manga, and Music without duplicating core library/UI plumbing.
-- **Multi-root library support:** Allow multiple media roots per media type (e.g. separate 4K / HD or NAS volumes) with per-item root tracking.
-- **Real-time media server notifications:** Native Jellyfin, Plex, and Emby item-scoped library refresh webhooks in addition to generic HMAC-signed webhooks.
-- **Deeper `*arr` & companion app parity:** Continued contract verification against mobile clients (Atrium, LunaSea, nzb360) and request portals.
+- **Additional `internal/library` media types:** Registered `book` (`Books`), `comic` (`Comics`), and `music` (`Music`) alongside `movie` in `TypeSpec`, wired into `/api/library/{type}` and a shared `library_view.js` UI with sidebar navigation, Quick Jump, search, and disk import.
+- **Multi-root library support:** Configure secondary root folders (`root_folders`) in **Settings → System** and assign per-item `root_path` overrides; scanned live on disk, used for download directory targeting, and exposed via `/radarr/api/v3/rootfolder` and `/sonarr/api/v3/rootfolder`.
+- **Real-time media server notifications (`internal/mediaserver`):** Native Jellyfin, Emby, and Plex refresh clients with item-scoped updates (`/Library/Media/Updated` with `/Library/Refresh` fallback, and Plex `/library/sections/<sec>/refresh?path=...`), live **Settings → System** connectivity tests (`POST /api/media-servers/test`), and backup API-key redaction/preservation.
+- **Deeper `*arr` & companion app parity:** Documented and verified in `docs/COMPATIBILITY.md` across mobile clients (Atrium, LunaSea, nzb360) and request portals.
 
 ---
 

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Native Media Server Refreshes (Jellyfin, Emby & Plex).** New `internal/mediaserver` client fires item-scoped library refreshes on organize, rename, and torrent completion (Jellyfin/Emby `/Library/Media/Updated` with `/Library/Refresh` fallback; Plex per-section `/library/sections/<sec>/refresh?path=...`). Configurable in **Settings → System** with live connection testing (`POST /api/media-servers/test`), zero API-key leakage, and `[REDACTED]` backup/restore preservation.
+- **Books, Comics & Music Libraries.** Registered `book`, `comic`, and `music` media types in `internal/library`, exposed via `/api/library/{book,comic,music}` and a shared frontend library view (`#/library/book`, `#/library/comic`, `#/library/music`) with disk import, filtering, interactive search, and Quick Jump entries.
+- **Multi-Root Folder Support.** Manage additional media root folders in **Settings → System** (`root_folders`) with optional media-type scoping, per-item `root_path` overrides for disk scanning and downloads, and automatic exposure in `/sonarr/api/v3/rootfolder` and `/radarr/api/v3/rootfolder`.
+
 ## [1.2.0]
 
 ### Added
@@ -76,6 +82,7 @@ The first public release of Flintarr: a Sonarr + Prowlarr + Seerr style web UI a
 - `secrets.yml` values and webhook URLs redacted from `/api/backup` and never logged.
 - `flexget-ctl` children isolated in their own process group and terminated as a group.
 
-[Unreleased]: https://github.com/andreisugu/flintarr/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/andreisugu/flintarr/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/andreisugu/flintarr/releases/tag/v1.2.0
 [1.1.0]: https://github.com/andreisugu/flintarr/releases/tag/v1.1.0
 [1.0.0]: https://github.com/andreisugu/flintarr/releases/tag/v1.0.0
