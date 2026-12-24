@@ -109,7 +109,7 @@ func TestFlattenKeepsSubdirWhenUnmovedSubtitleRemains(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(nestedDir, "Movie.2020.1080p.WEB-DL-GRP.mkv"), []byte("video"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Non-stem-matching subtitle file not part of the rename plan -> must prevent folder pruning.
+	// Loose subtitle file whose move fails -> must prevent folder pruning so it is never lost.
 	if err := os.WriteFile(filepath.Join(nestedDir, "English.srt"), []byte("1\n00:00:01,000 --> 00:00:02,000\nHi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +121,10 @@ func TestFlattenKeepsSubdirWhenUnmovedSubtitleRemains(t *testing.T) {
 			mu.Lock()
 			deleted = true
 			mu.Unlock()
+		}
+		if r.Method == "MOVE" && strings.HasSuffix(r.URL.Path, "/English.srt") {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -143,7 +147,7 @@ func TestFlattenKeepsSubdirWhenUnmovedSubtitleRemains(t *testing.T) {
 	spec, _ := library.GetSpec(library.TypeMovie)
 	plan := srv.buildLibraryRenamePlan(context.Background(), spec, item)
 	renamed, _, errs := srv.executeLibraryRenamePlan(context.Background(), spec, plan)
-	if renamed != 1 || len(errs) != 0 {
+	if renamed != 1 || len(errs) != 1 {
 		t.Fatalf("unexpected rename result: renamed=%d errs=%v", renamed, errs)
 	}
 	mu.Lock()

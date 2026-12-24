@@ -1023,6 +1023,180 @@ func buildLibraryRenamePlanForFiles(spec library.TypeSpec, item library.MediaIte
 	return plan
 }
 
+func isSubtitleExt(ext string) bool {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".srt", ".vtt", ".ass", ".ssa", ".sub", ".idx":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSubsDirName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "subs", "subtitles", "sub":
+		return true
+	default:
+		return false
+	}
+}
+
+func isIgnoredExtraDirName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "subs", "subtitles", "sub", "sample", "samples", "extras", "featurettes":
+		return true
+	default:
+		return false
+	}
+}
+
+// collectNestedSubtitlesPlan preserves Subs/ / Subtitles/ folders and loose
+// unmatched subtitle files inside nested release subdirectories beneath a
+// library item folder, lifting them into <targetFolder>/Subs/ (or beside the
+// media file) before any leftover junk release directory is pruned.
+func collectNestedSubtitlesPlan(itemRoot string, spec library.TypeSpec, item library.MediaItem, torrents []transmission.Torrent, davPrefix string, existingPlan []LibraryRenameCandidate) []LibraryRenameCandidate {
+	if !spec.SupportsSubtitles || strings.TrimSpace(itemRoot) == "" {
+		return nil
+	}
+	targetFolder := strings.TrimSpace(item.Folder)
+	if spec.FormatFolder != nil {
+		targetFolder = spec.FormatFolder(item.Title, item.Year)
+	}
+	if targetFolder == "" {
+		return nil
+	}
+	itemAbs := filepath.Join(itemRoot, spec.SubDir, filepath.FromSlash(targetFolder))
+	entries, err := os.ReadDir(itemAbs)
+	if err != nil {
+		return nil
+	}
+
+	baseDAV := strings.TrimRight(davPrefix, "/") + "/" + spec.SubDir
+	plannedOld := make(map[string]bool, len(existingPlan))
+	plannedNew := make(map[string]bool, len(existingPlan))
+	for _, c := range existingPlan {
+		plannedOld[path.Clean(filepath.ToSlash(c.OldRelPath))] = true
+		plannedNew[path.Clean(filepath.ToSlash(c.NewRelPath))] = true
+	}
+
+	targetSubsAbs := filepath.Join(itemAbs, "Subs")
+	_, targetSubsStatErr := os.Stat(targetSubsAbs)
+	targetSubsExists := targetSubsStatErr == nil
+	targetSubsPlannedDir := false
+
+	var extra []LibraryRenameCandidate
+	for _, de := range entries {
+		if !de.IsDir() {
+			continue
+		}
+		subName := de.Name()
+		if isIgnoredExtraDirName(subName) {
+			continue
+		}
+		relSubDir := path.Clean(path.Join(targetFolder, subName))
+		subAbs := filepath.Join(itemAbs, subName)
+		subEntries, err := os.ReadDir(subAbs)
+		if err != nil {
+			continue
+		}
+		dirSeeding := librarySeedingMatch(torrents, subName, relSubDir)
+
+		for _, se := range subEntries {
+			seName := se.Name()
+			if se.IsDir() && isSubsDirName(seName) {
+				subsDirAbs := filepath.Join(subAbs, seName)
+				var subFiles []string
+				_ = filepath.WalkDir(subsDirAbs, func(p string, d fs.DirEntry, werr error) error {
+					if werr != nil || d.IsDir() {
+						return nil
+					}
+					if isSubtitleExt(filepath.Ext(d.Name())) {
+						subFiles = append(subFiles, p)
+					}
+					return nil
+				})
+				if len(subFiles) == 0 {
+					continue
+				}
+				sort.Strings(subFiles)
+
+				oldSubsRel := path.Clean(path.Join(relSubDir, seName))
+				newSubsRel := path.Clean(path.Join(targetFolder, "Subs"))
+				if !dirSeeding && !targetSubsExists && !targetSubsPlannedDir && !plannedOld[oldSubsRel] {
+					extra = append(extra, LibraryRenameCandidate{
+						OldRelPath: oldSubsRel,
+						NewRelPath: newSubsRel,
+						OldWebDAV:  baseDAV + "/" + oldSubsRel,
+						NewWebDAV:  baseDAV + "/" + newSubsRel,
+						Seeding:    false,
+					})
+					plannedOld[oldSubsRel] = true
+					plannedNew[newSubsRel] = true
+					targetSubsPlannedDir = true
+					continue
+				}
+
+				for _, sfAbs := range subFiles {
+					relWithinSubs, rerr := filepath.Rel(subsDirAbs, sfAbs)
+					if rerr != nil {
+						continue
+					}
+					relWithinSubsSlash := path.Clean(filepath.ToSlash(relWithinSubs))
+					oldRel := path.Clean(path.Join(oldSubsRel, relWithinSubsSlash))
+					if plannedOld[oldRel] {
+						continue
+					}
+					dstName := filepath.Base(sfAbs)
+					if dirPart := path.Dir(relWithinSubsSlash); dirPart != "." && dirPart != "" {
+						dstName = strings.ReplaceAll(dirPart, "/", "_") + "_" + dstName
+					}
+					newRel := path.Clean(path.Join(targetFolder, "Subs", dstName))
+					if plannedNew[newRel] {
+						continue
+					}
+					if _, serr := os.Stat(filepath.Join(itemRoot, spec.SubDir, filepath.FromSlash(newRel))); serr == nil {
+						continue
+					}
+					extra = append(extra, LibraryRenameCandidate{
+						OldRelPath: oldRel,
+						NewRelPath: newRel,
+						OldWebDAV:  baseDAV + "/" + oldRel,
+						NewWebDAV:  baseDAV + "/" + newRel,
+						Seeding:    dirSeeding || librarySeedingMatch(torrents, seName, oldRel),
+					})
+					plannedOld[oldRel] = true
+					plannedNew[newRel] = true
+				}
+				continue
+			}
+
+			if !se.IsDir() && isSubtitleExt(filepath.Ext(seName)) {
+				oldRel := path.Clean(path.Join(relSubDir, seName))
+				if plannedOld[oldRel] {
+					continue
+				}
+				newRel := path.Clean(path.Join(targetFolder, seName))
+				if plannedNew[newRel] {
+					continue
+				}
+				if _, serr := os.Stat(filepath.Join(itemRoot, spec.SubDir, filepath.FromSlash(newRel))); serr == nil {
+					continue
+				}
+				extra = append(extra, LibraryRenameCandidate{
+					OldRelPath: oldRel,
+					NewRelPath: newRel,
+					OldWebDAV:  baseDAV + "/" + oldRel,
+					NewWebDAV:  baseDAV + "/" + newRel,
+					Seeding:    dirSeeding || librarySeedingMatch(torrents, seName, oldRel),
+				})
+				plannedOld[oldRel] = true
+				plannedNew[newRel] = true
+			}
+		}
+	}
+	return extra
+}
+
 func (s *Server) buildLibraryRenamePlan(ctx context.Context, spec library.TypeSpec, item library.MediaItem) []LibraryRenameCandidate {
 	files := library.ScanItemFiles(s.mediaMountRoot, spec, item)
 	if len(files) == 0 {
@@ -1043,7 +1217,12 @@ func (s *Server) buildLibraryRenamePlan(ctx context.Context, spec library.TypeSp
 			})
 		}
 	}
-	return buildLibraryRenamePlanForFiles(spec, item, files, torrents, s.davPrefix())
+	plan := buildLibraryRenamePlanForFiles(spec, item, files, torrents, s.davPrefix())
+	itemRoot := library.EffectiveRoot(s.mediaMountRoot, item)
+	if subPlan := collectNestedSubtitlesPlan(itemRoot, spec, item, torrents, s.davPrefix(), plan); len(subPlan) > 0 {
+		plan = append(plan, subPlan...)
+	}
+	return plan
 }
 
 func (s *Server) handleLibraryRenamePreview(w http.ResponseWriter, r *http.Request) {
@@ -1085,6 +1264,11 @@ func (s *Server) executeLibraryRenamePlan(ctx context.Context, spec library.Type
 			// Active/seeding torrent directories must NEVER be pruned.
 			if isNestedSubdir {
 				blockedDirs[srcDir] = true
+				if isSubsDirName(path.Base(srcDir)) {
+					if parentDir := path.Dir(srcDir); strings.Contains(parentDir, "/") && !strings.HasPrefix(parentDir, "..") {
+						blockedDirs[parentDir] = true
+					}
+				}
 			}
 			if !s.storageHardlinks() {
 				skippedSeeding++
@@ -1103,12 +1287,22 @@ func (s *Server) executeLibraryRenamePlan(ctx context.Context, spec library.Type
 			errs = append(errs, fmt.Sprintf("%s: %v", it.OldRelPath, err))
 			if isNestedSubdir {
 				blockedDirs[srcDir] = true
+				if isSubsDirName(path.Base(srcDir)) {
+					if parentDir := path.Dir(srcDir); strings.Contains(parentDir, "/") && !strings.HasPrefix(parentDir, "..") {
+						blockedDirs[parentDir] = true
+					}
+				}
 			}
 		} else {
 			renamed++
 			movedPaths[path.Clean(filepath.ToSlash(it.OldRelPath))] = true
 			if isNestedSubdir {
 				candidateDirs[srcDir] = true
+				if isSubsDirName(path.Base(srcDir)) {
+					if parentDir := path.Dir(srcDir); strings.Contains(parentDir, "/") && parentDir != dstDir && !strings.HasPrefix(parentDir, "..") {
+						candidateDirs[parentDir] = true
+					}
+				}
 			}
 		}
 	}
@@ -1195,6 +1389,9 @@ func (s *Server) cleanupFlattenedReleaseDirs(ctx context.Context, spec library.T
 	for _, e := range spec.SidecarExtensions {
 		keepExts[strings.ToLower(e)] = true
 	}
+	for _, e := range []string{".srt", ".vtt", ".ass", ".ssa", ".sub", ".idx"} {
+		keepExts[e] = true
+	}
 	typeBase := filepath.Join(s.mediaMountRoot, spec.SubDir)
 	baseDAV := strings.TrimRight(s.davPrefix(), "/") + "/" + spec.SubDir
 
@@ -1247,6 +1444,13 @@ func dirSafeToPrune(absDir, typeBase string, movedPaths, keepExts map[string]boo
 			low := strings.ToLower(strings.TrimSpace(d.Name()))
 			if p != absDir && (low == "sample" || low == "samples") {
 				return fs.SkipDir
+			}
+			if p != absDir {
+				if rel, rerr := filepath.Rel(typeBase, p); rerr == nil {
+					if movedPaths[path.Clean(filepath.ToSlash(rel))] {
+						return fs.SkipDir
+					}
+				}
 			}
 			return nil
 		}
