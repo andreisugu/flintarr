@@ -1,4 +1,4 @@
-import { api, esc, fmtBytes, fmtRelative, openModal, closeModal, toast, applyTheme, getStoredTheme } from './api.js';
+import { api, esc, fmtBytes, fmtRelative, openModal, closeModal, toast, applyTheme, getStoredTheme, getUIPrefs, applyUIPrefs } from './api.js';
 export { applyTheme, getStoredTheme, effectiveTheme } from './api.js';
 import { icon } from './icons.js';
 import { renderCalendar } from './views/calendar.js';
@@ -17,6 +17,16 @@ import { renderSettings } from './views/settings.js';
 window.__flintarrMediaRoot = '/mnt/media';
 window.__flintarrTransmissionWebURL = '';
 window.__flintarrAuthMode = 'none';
+
+// Hydrate UI preferences from the localStorage mirror before first paint so
+// sidebar library visibility does not flash.
+try {
+  const cached = localStorage.getItem('flintarr_ui_prefs');
+  if (cached) window.__flintarrUIPrefs = JSON.parse(cached);
+} catch {
+  // storage unavailable or corrupt mirror — fall back to defaults
+}
+applyUIPrefs(window.__flintarrUIPrefs || {});
 
 // Apply persisted theme immediately (inline head script already set dataset
 // to avoid flash); keep meta theme-color in sync and follow OS changes.
@@ -39,7 +49,10 @@ const pageTitle = document.getElementById('page-title');
 let lastHealth = null;
 
 function parseRoute() {
-  const hash = window.location.hash || '#/calendar';
+  const rawHash = window.location.hash || '';
+  const hash = (!rawHash || rawHash === '#' || rawHash === '#/')
+    ? `#/${getUIPrefs().default_route || 'calendar'}`
+    : rawHash;
   const clean = hash.replace(/^#\/?/, '');
   const parts = clean.split('/').filter(Boolean);
   return { name: parts[0] || 'calendar', param: parts[1] ? decodeURIComponent(parts[1]) : '' };
@@ -127,6 +140,7 @@ async function refreshHealth() {
     window.__flintarrMediaRoot = (h.media_root || '/mnt/media').replace(/\/+$/, '');
     window.__flintarrTransmissionWebURL = h.transmission_web_url || '';
     window.__flintarrAuthMode = h.auth_mode || 'none';
+    if (h.ui_prefs) applyUIPrefs(h.ui_prefs);
 
     const versionPill = document.getElementById('brand-version');
     if (versionPill) {
@@ -224,6 +238,7 @@ function openMobileMenu() {
   const diskOK = h.disk && h.disk.mounted && h.disk.total_bytes > 0;
   const pct = diskOK ? h.disk.used_pct : 0;
   const barCol = pct >= 92 ? 'var(--red)' : (pct >= 84 ? 'var(--amber)' : 'var(--accent)');
+  const enabledLibs = new Set(getUIPrefs().enabled_libraries || []);
 
   const modal = openModal(`
     <div class="modal" style="width:min(460px,100%)">
@@ -237,18 +252,22 @@ function openMobileMenu() {
             ${icon('target', 18)} <span>Wanted</span>
             ${miss > 0 ? `<span class="badge">${miss}</span>` : ''}
           </a>
+          ${enabledLibs.has('movies') ? `
           <a href="#/movies" class="drawer-tile ${r === 'movies' ? 'active' : ''}" data-drawer-nav>
             ${icon('film', 18)} <span>Movies</span>
-          </a>
+          </a>` : ''}
+          ${enabledLibs.has('book') ? `
           <a href="#/library/book" class="drawer-tile ${r === 'library-book' ? 'active' : ''}" data-drawer-nav>
             ${icon('book', 18)} <span>Books</span>
-          </a>
+          </a>` : ''}
+          ${enabledLibs.has('comic') ? `
           <a href="#/library/comic" class="drawer-tile ${r === 'library-comic' ? 'active' : ''}" data-drawer-nav>
             ${icon('layers', 18)} <span>Comics</span>
-          </a>
+          </a>` : ''}
+          ${enabledLibs.has('music') ? `
           <a href="#/library/music" class="drawer-tile ${r === 'library-music' ? 'active' : ''}" data-drawer-nav>
             ${icon('music', 18)} <span>Music</span>
-          </a>
+          </a>` : ''}
           <a href="#/history" class="drawer-tile ${r === 'history' ? 'active' : ''}" data-drawer-nav>
             ${icon('clock', 18)} <span>History</span>
           </a>
@@ -314,22 +333,33 @@ async function openQuickJump() {
   const listEl = modal.querySelector('#qj-list');
   setTimeout(() => input.focus(), 30);
 
+  const enabledLibs = new Set(getUIPrefs().enabled_libraries || []);
   const staticItems = [
     { ico: 'calendar', label: 'Release Calendar', sub: 'Page', run: () => { window.location.hash = '#/calendar'; } },
     { ico: 'compass', label: 'Discover (Mini-Seerr)', sub: 'Page', run: () => { window.location.hash = '#/discover'; } },
     { ico: 'target', label: 'Wanted & Blocklist', sub: 'Page', run: () => { window.location.hash = '#/wanted'; } },
     { ico: 'download', label: 'Download Queue', sub: 'Page', run: () => { window.location.hash = '#/queue'; } },
     { ico: 'clock', label: 'History & Live Logs', sub: 'Page', run: () => { window.location.hash = '#/history'; } },
-    { ico: 'film', label: 'Movies', sub: 'Page', run: () => { window.location.hash = '#/movies'; } },
-    { ico: 'book', label: 'Books', sub: 'Library', run: () => { window.location.hash = '#/library/book'; } },
-    { ico: 'layers', label: 'Comics', sub: 'Library', run: () => { window.location.hash = '#/library/comic'; } },
-    { ico: 'music', label: 'Music', sub: 'Library', run: () => { window.location.hash = '#/library/music'; } },
+    ...(enabledLibs.has('movies') ? [
+      { ico: 'film', label: 'Movies', sub: 'Page', run: () => { window.location.hash = '#/movies'; } },
+    ] : []),
+    ...(enabledLibs.has('book') ? [
+      { ico: 'book', label: 'Books', sub: 'Library', run: () => { window.location.hash = '#/library/book'; } },
+    ] : []),
+    ...(enabledLibs.has('comic') ? [
+      { ico: 'layers', label: 'Comics', sub: 'Library', run: () => { window.location.hash = '#/library/comic'; } },
+    ] : []),
+    ...(enabledLibs.has('music') ? [
+      { ico: 'music', label: 'Music', sub: 'Library', run: () => { window.location.hash = '#/library/music'; } },
+    ] : []),
     { ico: 'settings', label: 'Settings & Indexers', sub: 'Page', run: () => { window.location.hash = '#/settings'; } },
-    { ico: 'plus', label: 'Add Show or Movie', sub: 'Action', run: () => document.getElementById('btn-add-show').click() },
-    { ico: 'film', label: 'Add Movie', sub: 'Action', run: () => openAddShowModal(() => {
-      refreshHealth();
-      renderRoute();
-    }, 'movie') },
+    { ico: 'plus', label: 'Add Show or Movie', sub: 'Action', run: () => document.getElementById('btn-add-show')?.click() },
+    ...(enabledLibs.has('movies') ? [
+      { ico: 'film', label: 'Add Movie', sub: 'Action', run: () => openAddShowModal(() => {
+        refreshHealth();
+        renderRoute();
+      }, 'movie') },
+    ] : []),
     { ico: 'zap', label: 'Poll FlexGet Feeds Now', sub: 'Action', run: () => runPollFeeds() },
   ];
 
@@ -346,7 +376,7 @@ async function openQuickJump() {
       search: `${s.title} ${(s.alternate_names || []).join(' ')} ${(s.tags || []).join(' ')}`.toLowerCase(),
       run: () => { window.location.hash = `#/series/${encodeURIComponent(s.id)}`; },
     }));
-    const movieItems = (movieData.items || []).map((m) => ({
+    const movieItems = (enabledLibs.has('movies') ? (movieData.items || []) : []).map((m) => ({
       ico: 'film',
       label: m.title,
       sub: `Movie${m.year ? ` · ${m.year}` : ''}${m.on_disk ? ' · On Disk' : ''}`,
@@ -405,7 +435,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-document.getElementById('btn-add-show').addEventListener('click', () => {
+document.getElementById('btn-add-show')?.addEventListener('click', () => {
   const onMovies = parseRoute().name === 'movies';
   openAddShowModal((added) => {
     refreshHealth();
@@ -422,6 +452,10 @@ document.getElementById('btn-refresh-meta').addEventListener('click', (e) => run
 
 window.addEventListener('hashchange', renderRoute);
 window.addEventListener('flintarr:queue-changed', refreshHealth);
+window.addEventListener('flintarr:prefs-changed', (e) => {
+  applyUIPrefs(e.detail || {});
+  refreshHealth();
+});
 
 refreshHealth();
 setInterval(refreshHealth, 30000);

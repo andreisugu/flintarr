@@ -127,13 +127,22 @@ func LoadIndexersFile(path string) ([]IndexerConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read indexers file %s: %w", path, err)
 	}
+	list, err := LoadIndexersBytes(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse indexers file %s: %w", path, err)
+	}
+	return list, nil
+}
+
+// LoadIndexersBytes parses a user-supplied YAML indexer list from raw bytes.
+func LoadIndexersBytes(raw []byte) ([]IndexerConfig, error) {
 	var doc rawIndexersDoc
 	if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Indexers) == 0 {
 		var list []rawIndexerConfig
 		if lerr := yaml.Unmarshal(raw, &list); lerr == nil && len(list) > 0 {
 			doc.Indexers = list
 		} else if err != nil {
-			return nil, fmt.Errorf("parse indexers file %s: %w", path, err)
+			return nil, err
 		}
 	}
 	out := make([]IndexerConfig, 0, len(doc.Indexers))

@@ -1,4 +1,4 @@
-import { api, apiUrl, esc, pad2, loadingHTML, fmtDateISO, fmtLocalTime, fmtRelative, toast } from '../api.js';
+import { api, apiUrl, esc, pad2, loadingHTML, fmtDateISO, fmtLocalTime, fmtRelative, toast, getUIPrefs } from '../api.js';
 import { icon } from '../icons.js';
 import { openSearchModal } from './search_modal.js';
 
@@ -8,7 +8,9 @@ let includeUnmonitored = false;
 
 function startOfWeek(d) {
   const c = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-  const day = (c.getDay() + 6) % 7; // Monday = 0
+  const day = getUIPrefs().calendar_week_start === 'sunday'
+    ? c.getDay()
+    : (c.getDay() + 6) % 7;
   c.setDate(c.getDate() - day);
   return c;
 }
@@ -99,7 +101,9 @@ export async function renderCalendar(root) {
     ${events.length === 0 ? `<div class="card empty" style="margin-bottom:12px">No releases airing in this ${mode}.</div>` : ''}
 
     <div class="cal-grid">
-      ${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<div class="cal-head">${d}</div>`).join('')}
+      ${(getUIPrefs().calendar_week_start === 'sunday'
+        ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+        : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']).map((d) => `<div class="cal-head">${d}</div>`).join('')}
       ${days.map((d) => {
         const iso = fmtDateISO(d);
         const evs = byDate[iso] || [];

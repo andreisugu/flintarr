@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Full UI-First Settings & Zero-Restart Hot Reload.** Reorganized Settings into 6 tabs (**General & UI**, **Media**, **Downloads**, **Indexers**, **Profiles**, **Connections**) with live hot-reloading (no restart required):
+  - **Quality Profiles CRUD & Size/Word Rules:** Create, edit, clone, and delete quality profiles (target quality, upgrade cutoff, min seeders/score, must/must-not-contain, per-format score overrides), plus tunable episode/movie size thresholds and global Must/Must-Not-Contain filters.
+  - **File & Folder Naming Engine (`internal/naming`):** Configurable Sonarr/Radarr-style episode and movie naming templates with live sample preview (`POST /api/naming/preview`) and toggles for season folders, episode titles, and quality tags.
+  - **Live Hot-Reload Download Clients & Storage:** Configure and test (`POST /api/downloader/test`, `POST /api/storage/test`) Transmission, qBittorrent, SABnzbd, NZBGet, LocalFS hardlinks, WebDAV, and Docker path mappings from the UI with instant swap, fallback to CLI/`secrets.yml`, and `[REDACTED]` backup/restore preservation.
+  - **UI Preferences & Indexer YAML Import:** Configure default landing page, calendar week start (Mon/Sun), 24h/12h clock, visible optional sidebar libraries (`Movies`, `Books`, `Comics`, `Music`), live subtitle languages, wanted cooldown, rescan webhook URL, and paste-import `indexers.yml` snippets (`POST /api/indexers/import-yaml`).
+
 ## [1.3.0] - 2026-12-24
 
 ### Added

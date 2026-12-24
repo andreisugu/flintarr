@@ -77,6 +77,7 @@ type MultiSearchRequest struct {
 	Indexers       []IndexerConfig
 	CustomIndexers []TorznabIndexer // backwards-compatible shorthand for Torznab indexers
 	Scoring        state.ScoringConfig
+	SearchPrefs    *state.SearchPreferences
 	Profile        *state.QualityProfile
 	MustContain    []string
 	MustNotContain []string
@@ -398,11 +399,22 @@ func (c *Client) MultiSearch(ctx context.Context, req MultiSearchRequest) MultiS
 		}
 	}
 
+	mustContain := req.MustContain
+	mustNotContain := req.MustNotContain
+	if req.SearchPrefs != nil {
+		if len(req.SearchPrefs.MustContain) > 0 {
+			mustContain = append(append([]string(nil), req.SearchPrefs.MustContain...), mustContain...)
+		}
+		if len(req.SearchPrefs.MustNotContain) > 0 {
+			mustNotContain = append(append([]string(nil), req.SearchPrefs.MustNotContain...), mustNotContain...)
+		}
+	}
+
 	out := make([]Release, 0, len(order))
 	for _, k := range order {
 		r := *byKey[k]
 		blocked := req.Blocked != nil && r.InfoHash != "" && req.Blocked[r.InfoHash]
-		ev := scoring.EvaluateWithRules(r.Title, r.Trusted, r.Seeders, blocked, req.Scoring, req.Profile, req.MustContain, req.MustNotContain)
+		ev := scoring.EvaluateWithRules(r.Title, r.Trusted, r.Seeders, blocked, req.Scoring, req.Profile, mustContain, mustNotContain)
 		r.Score = ev.Score
 		r.MatchedFormats = ev.Matched
 		r.Rejected = ev.Rejected
@@ -415,8 +427,12 @@ func (c *Client) MultiSearch(ctx context.Context, req MultiSearchRequest) MultiS
 			} else if delta != 0 {
 				r.Score += delta
 			}
+			if !r.Rejected && req.Kind == "movie" && req.SearchPrefs != nil && req.SearchPrefs.MovieMaxGB > 0 && r.SizeBytes > int64(req.SearchPrefs.MovieMaxGB)*(1<<30) {
+				r.Rejected = true
+				r.RejectReason = fmt.Sprintf("exceeds max movie size (%d GB)", req.SearchPrefs.MovieMaxGB)
+			}
 			if !r.Rejected {
-				if szDelta, szLabel := episodeSizeScoreDelta(r.SizeBytes, req.Kind); szDelta != 0 {
+				if szDelta, szLabel := episodeSizeScoreDeltaWithPrefs(r.SizeBytes, req.Kind, req.SearchPrefs); szDelta != 0 {
 					r.Score += szDelta
 					r.MatchedFormats = append(r.MatchedFormats, szLabel)
 				}
@@ -596,22 +612,42 @@ func checkReleaseRelevance(title string, req MultiSearchRequest) (string, int) {
 // <=1 GiB 1080p encodes (e.g. x265/HEVC) over bloated 3+ GiB H.264 rips,
 // without hard-rejecting oversized releases when nothing smaller exists.
 func episodeSizeScoreDelta(sizeBytes int64, kind string) (int, string) {
+	return episodeSizeScoreDeltaWithPrefs(sizeBytes, kind, nil)
+}
+
+func episodeSizeScoreDeltaWithPrefs(sizeBytes int64, kind string, prefs *state.SearchPreferences) (int, string) {
 	if kind == "movie" || sizeBytes <= 0 {
 		return 0, ""
 	}
-	const (
-		minCompact = 100 << 20  // 100 MiB (ignore suspiciously tiny/broken rips)
-		maxCompact = 1024 << 20 // 1 GiB sweet spot
-		largeEp    = 1536 << 20 // 1.5 GiB
-		bloatedEp  = 2560 << 20 // 2.5 GiB
-	)
+	minMB := int64(100)
+	compactMB := int64(1024)
+	largeMB := int64(1536)
+	bloatedMB := int64(2560)
+	if prefs != nil {
+		if prefs.EpisodeMinMB > 0 {
+			minMB = int64(prefs.EpisodeMinMB)
+		}
+		if prefs.EpisodeCompactMB > 0 {
+			compactMB = int64(prefs.EpisodeCompactMB)
+		}
+		if prefs.EpisodeLargeMB > 0 {
+			largeMB = int64(prefs.EpisodeLargeMB)
+		}
+		if prefs.EpisodeBloatedMB > 0 {
+			bloatedMB = int64(prefs.EpisodeBloatedMB)
+		}
+	}
+	minCompact := minMB << 20
+	maxCompact := compactMB << 20
+	largeEp := largeMB << 20
+	bloatedEp := bloatedMB << 20
 	switch {
 	case sizeBytes >= minCompact && sizeBytes <= maxCompact:
-		return 45, "Compact <=1GiB (+45)"
-	case sizeBytes > bloatedEp:
-		return -80, "Oversized >2.5GiB (-80)"
-	case sizeBytes > largeEp:
-		return -45, "Large >1.5GiB (-45)"
+		return 45, fmt.Sprintf("Compact <=%dMB (+45)", compactMB)
+	case bloatedMB > 0 && sizeBytes > bloatedEp:
+		return -80, fmt.Sprintf("Oversized >%dMB (-80)", bloatedMB)
+	case largeMB > 0 && sizeBytes > largeEp:
+		return -45, fmt.Sprintf("Large >%dMB (-45)", largeMB)
 	default:
 		return 0, ""
 	}

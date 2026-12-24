@@ -120,11 +120,56 @@ export function fmtRelative(iso) {
   return diff >= 0 ? `in ${label}` : `${label} ago`;
 }
 
+const DEFAULT_UI_PREFS = {
+  default_route: 'calendar',
+  calendar_week_start: 'monday',
+  time_format: '24h',
+  enabled_libraries: ['movies', 'book', 'comic', 'music'],
+};
+
+const OPTIONAL_LIBRARY_SELECTORS = {
+  movies: '#main-nav a[data-route="movies"]',
+  book: '#main-nav a[data-route="library-book"]',
+  comic: '#main-nav a[data-route="library-comic"]',
+  music: '#main-nav a[data-route="library-music"]',
+};
+
+export function getUIPrefs() {
+  return { ...DEFAULT_UI_PREFS, ...(window.__flintarrUIPrefs || {}) };
+}
+
+export function applyUIPrefs(prefs) {
+  const raw = prefs && typeof prefs === 'object' ? prefs : {};
+  const merged = { ...DEFAULT_UI_PREFS, ...raw };
+  const normalized = {
+    default_route: typeof merged.default_route === 'string' && merged.default_route ? merged.default_route : DEFAULT_UI_PREFS.default_route,
+    calendar_week_start: merged.calendar_week_start === 'sunday' ? 'sunday' : 'monday',
+    time_format: merged.time_format === '12h' ? '12h' : '24h',
+    enabled_libraries: Array.isArray(merged.enabled_libraries)
+      ? merged.enabled_libraries.filter((k) => Object.prototype.hasOwnProperty.call(OPTIONAL_LIBRARY_SELECTORS, k))
+      : [...DEFAULT_UI_PREFS.enabled_libraries],
+  };
+  window.__flintarrUIPrefs = normalized;
+  try {
+    localStorage.setItem('flintarr_ui_prefs', JSON.stringify(normalized));
+  } catch {
+    // storage unavailable
+  }
+  const enabledSet = new Set(normalized.enabled_libraries);
+  for (const [key, selector] of Object.entries(OPTIONAL_LIBRARY_SELECTORS)) {
+    document.querySelectorAll(selector).forEach((el) => {
+      el.hidden = !enabledSet.has(key);
+    });
+  }
+  return normalized;
+}
+
 export function fmtLocalTime(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   if (isNaN(d)) return '';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const hour12 = getUIPrefs().time_format === '12h';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12 });
 }
 
 export function fmtDateISO(d) {

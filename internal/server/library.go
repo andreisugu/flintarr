@@ -18,6 +18,7 @@ import (
 
 	"github.com/andreisugu/flintarr/internal/library"
 	"github.com/andreisugu/flintarr/internal/metadata"
+	"github.com/andreisugu/flintarr/internal/naming"
 	"github.com/andreisugu/flintarr/internal/scanner"
 	"github.com/andreisugu/flintarr/internal/search"
 	"github.com/andreisugu/flintarr/internal/state"
@@ -1031,6 +1032,17 @@ func (s *Server) buildLibraryRenamePlan(ctx context.Context, spec library.TypeSp
 	if s.tx != nil {
 		torrents, _ = s.tx.List(ctx)
 	}
+	if spec.Type == library.TypeMovie && s.stateStore != nil {
+		namingCfg := s.stateStore.Snapshot().Naming
+		spec.FormatFilename = func(it library.MediaItem, f library.DiskFile) string {
+			return naming.FormatMovieFilename(namingCfg, naming.MovieInput{
+				Title:        it.Title,
+				Year:         it.Year,
+				QualityTitle: f.QualityTitle,
+				Ext:          filepath.Ext(f.Filename),
+			})
+		}
+	}
 	return buildLibraryRenamePlanForFiles(spec, item, files, torrents, s.davPrefix())
 }
 
@@ -1440,6 +1452,11 @@ func (s *Server) CheckLibraryItems(ctx context.Context, t library.MediaType) (ch
 		torrents = list
 	}
 	now := time.Now().UTC()
+	cooldownHours := s.stateStore.Snapshot().General.WantedCooldownHours
+	if cooldownHours <= 0 {
+		cooldownHours = 12
+	}
+	cooldown := time.Duration(cooldownHours) * time.Hour
 	for _, item := range items {
 		if !item.Monitored {
 			continue
@@ -1447,7 +1464,7 @@ func (s *Server) CheckLibraryItems(ctx context.Context, t library.MediaType) (ch
 		if !library.IsAvailable(item, now) {
 			continue
 		}
-		if !item.LastGrabbedAt.IsZero() && now.Sub(item.LastGrabbedAt) < 12*time.Hour {
+		if !item.LastGrabbedAt.IsZero() && now.Sub(item.LastGrabbedAt) < cooldown {
 			continue
 		}
 		files := diskFilesFromScan(scan, spec, item)

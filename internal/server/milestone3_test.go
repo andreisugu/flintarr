@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/andreisugu/flintarr/internal/metadata"
 	"github.com/andreisugu/flintarr/internal/state"
 	"github.com/andreisugu/flintarr/internal/watchlist"
 )
@@ -32,6 +33,7 @@ func newMilestone3TestServer(t *testing.T) (*Server, string) {
 	srv := New(Dependencies{
 		Store:          watchlist.NewStore(wlPath, mediaRoot, nil, nil),
 		StateStore:     st,
+		Meta:           metadata.NewManager(filepath.Join(dir, "cache.json"), mediaRoot),
 		MediaMountRoot: mediaRoot,
 		APIKey:         "test-m3-apikey",
 	})

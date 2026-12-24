@@ -28,11 +28,68 @@ type QualityProfile struct {
 	ID             string         `json:"id"`
 	Name           string         `json:"name"`
 	TargetQuality  string         `json:"target_quality"` // "1080p" | "2160p" | "720p"
+	UpgradeCutoff  string         `json:"upgrade_cutoff,omitempty"`
 	MinSeeders     int            `json:"min_seeders"`
 	MinScore       int            `json:"min_score"`
 	MustContain    []string       `json:"must_contain,omitempty"`
 	MustNotContain []string       `json:"must_not_contain,omitempty"`
 	ScoreOverrides map[string]int `json:"score_overrides,omitempty"` // format_id -> override score
+}
+
+type SearchPreferences struct {
+	EpisodeMinMB     int      `json:"episode_min_mb"`     // ignore tiny/broken rips below this (default 100)
+	EpisodeCompactMB int      `json:"episode_compact_mb"` // sweet-spot bonus ceiling (default 1024)
+	EpisodeLargeMB   int      `json:"episode_large_mb"`   // soft penalty threshold (default 1536)
+	EpisodeBloatedMB int      `json:"episode_bloated_mb"` // strong penalty threshold (default 2560)
+	MovieMaxGB       int      `json:"movie_max_gb"`       // 0 = unlimited
+	MustContain      []string `json:"must_contain,omitempty"`
+	MustNotContain   []string `json:"must_not_contain,omitempty"`
+}
+
+type NamingConfig struct {
+	UseSeasonFolders    bool   `json:"use_season_folders"`
+	SeasonFolderFormat  string `json:"season_folder_format"`
+	EpisodeFormat       string `json:"episode_format"`
+	IncludeEpisodeTitle bool   `json:"include_episode_title"`
+	IncludeQualityTitle bool   `json:"include_quality_title"`
+	MovieFolderFormat   string `json:"movie_folder_format"`
+	MovieFileFormat     string `json:"movie_file_format"`
+}
+
+type UIPreferences struct {
+	DefaultRoute      string   `json:"default_route"`       // "calendar" | "series" | "movies" | "discover" | "wanted" | "queue"
+	CalendarWeekStart string   `json:"calendar_week_start"` // "monday" | "sunday"
+	TimeFormat        string   `json:"time_format"`         // "24h" | "12h"
+	EnabledLibraries  []string `json:"enabled_libraries"`   // ["movies", "book", "comic", "music"]
+}
+
+type DownloaderOverride struct {
+	Enabled  bool   `json:"enabled"`
+	Backend  string `json:"backend,omitempty"` // "transmission" | "qbittorrent" | "sabnzbd" | "nzbget"
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty"`
+	URL      string `json:"url,omitempty"`
+	User     string `json:"user,omitempty"`
+	Pass     string `json:"pass,omitempty"`
+	APIKey   string `json:"api_key,omitempty"`
+	WebUIURL string `json:"web_ui_url,omitempty"`
+}
+
+type StorageOverride struct {
+	Enabled         bool   `json:"enabled"`
+	Mode            string `json:"mode,omitempty"` // "auto" | "local" | "webdav"
+	UseHardlinks    bool   `json:"use_hardlinks"`
+	WebDAVURL       string `json:"webdav_url,omitempty"`
+	WebDAVUser      string `json:"webdav_user,omitempty"`
+	WebDAVPass      string `json:"webdav_pass,omitempty"`
+	WebDAVPrefix    string `json:"webdav_prefix,omitempty"`
+	DownloadPathMap string `json:"download_path_map,omitempty"`
+}
+
+type GeneralOverrides struct {
+	SubtitleLangs       string `json:"subtitle_langs,omitempty"`
+	RescanWebhookURL    string `json:"rescan_webhook_url,omitempty"`
+	WantedCooldownHours int    `json:"wanted_cooldown_hours,omitempty"`
 }
 
 type ScoringConfig struct {
@@ -159,6 +216,12 @@ type Data struct {
 	MediaServers          []MediaServerConfig      `json:"media_servers,omitempty"`
 	RootFolders           []RootFolder             `json:"root_folders,omitempty"`
 	ImportLists           []lists.ImportListConfig `json:"import_lists,omitempty"`
+	SearchPrefs           SearchPreferences        `json:"search_prefs"`
+	Naming                NamingConfig             `json:"naming"`
+	UIPrefs               UIPreferences            `json:"ui_prefs"`
+	Downloader            DownloaderOverride       `json:"downloader,omitempty"`
+	Storage               StorageOverride          `json:"storage,omitempty"`
+	General               GeneralOverrides         `json:"general,omitempty"`
 	AutoCleanCompleted    bool                     `json:"auto_clean_completed"`
 	AutoOrganizeCompleted bool                     `json:"auto_organize_completed"`
 }
@@ -251,6 +314,39 @@ func generateAPIKey() string {
 	return hex.EncodeToString(b[:])
 }
 
+func DefaultSearchPreferences() SearchPreferences {
+	return SearchPreferences{
+		EpisodeMinMB:     100,
+		EpisodeCompactMB: 1024,
+		EpisodeLargeMB:   1536,
+		EpisodeBloatedMB: 2560,
+		MovieMaxGB:       0,
+		MustContain:      []string{},
+		MustNotContain:   []string{},
+	}
+}
+
+func DefaultNamingConfig() NamingConfig {
+	return NamingConfig{
+		UseSeasonFolders:    true,
+		SeasonFolderFormat:  "Season {Season:00}",
+		EpisodeFormat:       "{Series Title} - S{Season:00}E{Episode:00} - {Episode Title} {Quality Title}",
+		IncludeEpisodeTitle: true,
+		IncludeQualityTitle: true,
+		MovieFolderFormat:   "{Movie Title} ({Year})",
+		MovieFileFormat:     "{Movie Title} ({Year}) {Quality Title}",
+	}
+}
+
+func DefaultUIPreferences() UIPreferences {
+	return UIPreferences{
+		DefaultRoute:      "calendar",
+		CalendarWeekStart: "monday",
+		TimeFormat:        "24h",
+		EnabledLibraries:  []string{"movies", "book", "comic", "music"},
+	}
+}
+
 func DefaultData() Data {
 	return Data{
 		APIKey:             generateAPIKey(),
@@ -269,6 +365,10 @@ func DefaultData() Data {
 		MediaServers:       []MediaServerConfig{},
 		RootFolders:        []RootFolder{},
 		ImportLists:        []lists.ImportListConfig{},
+		SearchPrefs:        DefaultSearchPreferences(),
+		Naming:             DefaultNamingConfig(),
+		UIPrefs:            DefaultUIPreferences(),
+		Storage:            StorageOverride{UseHardlinks: true},
 		AutoCleanCompleted: true,
 	}
 }
@@ -328,6 +428,48 @@ func (s *Store) load() error {
 	}
 	if d.ImportLists == nil {
 		d.ImportLists = []lists.ImportListConfig{}
+	}
+	if d.SearchPrefs.EpisodeMinMB == 0 && d.SearchPrefs.EpisodeCompactMB == 0 && d.SearchPrefs.EpisodeLargeMB == 0 && d.SearchPrefs.EpisodeBloatedMB == 0 {
+		def := DefaultSearchPreferences()
+		d.SearchPrefs.EpisodeMinMB = def.EpisodeMinMB
+		d.SearchPrefs.EpisodeCompactMB = def.EpisodeCompactMB
+		d.SearchPrefs.EpisodeLargeMB = def.EpisodeLargeMB
+		d.SearchPrefs.EpisodeBloatedMB = def.EpisodeBloatedMB
+	}
+	if d.SearchPrefs.MustContain == nil {
+		d.SearchPrefs.MustContain = []string{}
+	}
+	if d.SearchPrefs.MustNotContain == nil {
+		d.SearchPrefs.MustNotContain = []string{}
+	}
+	if d.Naming.EpisodeFormat == "" && d.Naming.MovieFileFormat == "" && d.Naming.SeasonFolderFormat == "" {
+		d.Naming = DefaultNamingConfig()
+	} else {
+		def := DefaultNamingConfig()
+		if d.Naming.SeasonFolderFormat == "" {
+			d.Naming.SeasonFolderFormat = def.SeasonFolderFormat
+		}
+		if d.Naming.EpisodeFormat == "" {
+			d.Naming.EpisodeFormat = def.EpisodeFormat
+		}
+		if d.Naming.MovieFolderFormat == "" {
+			d.Naming.MovieFolderFormat = def.MovieFolderFormat
+		}
+		if d.Naming.MovieFileFormat == "" {
+			d.Naming.MovieFileFormat = def.MovieFileFormat
+		}
+	}
+	if d.UIPrefs.DefaultRoute == "" {
+		d.UIPrefs.DefaultRoute = "calendar"
+	}
+	if d.UIPrefs.CalendarWeekStart == "" {
+		d.UIPrefs.CalendarWeekStart = "monday"
+	}
+	if d.UIPrefs.TimeFormat == "" {
+		d.UIPrefs.TimeFormat = "24h"
+	}
+	if d.UIPrefs.EnabledLibraries == nil {
+		d.UIPrefs.EnabledLibraries = DefaultUIPreferences().EnabledLibraries
 	}
 	if d.CompatIDs == nil {
 		d.CompatIDs = map[string]int{}
@@ -485,7 +627,19 @@ func (s *Store) Snapshot() Data {
 		cp.CustomIndexers = []CustomIndexer{}
 	}
 	cp.Scoring.Formats = append([]CustomFormat(nil), s.data.Scoring.Formats...)
-	cp.Profiles = append([]QualityProfile(nil), s.data.Profiles...)
+	cp.Profiles = make([]QualityProfile, len(s.data.Profiles))
+	for i, p := range s.data.Profiles {
+		p.MustContain = append([]string(nil), p.MustContain...)
+		p.MustNotContain = append([]string(nil), p.MustNotContain...)
+		if p.ScoreOverrides != nil {
+			ov := make(map[string]int, len(p.ScoreOverrides))
+			for k, v := range p.ScoreOverrides {
+				ov[k] = v
+			}
+			p.ScoreOverrides = ov
+		}
+		cp.Profiles[i] = p
+	}
 	cp.Blocklist = append([]BlocklistEntry(nil), s.data.Blocklist...)
 	cp.WantedMovies = append([]WantedMovie(nil), s.data.WantedMovies...)
 	cp.MediaItems = copyMediaItems(s.data.MediaItems)
@@ -505,6 +659,18 @@ func (s *Store) Snapshot() Data {
 	cp.ImportLists = append([]lists.ImportListConfig(nil), s.data.ImportLists...)
 	if cp.ImportLists == nil {
 		cp.ImportLists = []lists.ImportListConfig{}
+	}
+	cp.SearchPrefs.MustContain = append([]string(nil), s.data.SearchPrefs.MustContain...)
+	if cp.SearchPrefs.MustContain == nil {
+		cp.SearchPrefs.MustContain = []string{}
+	}
+	cp.SearchPrefs.MustNotContain = append([]string(nil), s.data.SearchPrefs.MustNotContain...)
+	if cp.SearchPrefs.MustNotContain == nil {
+		cp.SearchPrefs.MustNotContain = []string{}
+	}
+	cp.UIPrefs.EnabledLibraries = append([]string(nil), s.data.UIPrefs.EnabledLibraries...)
+	if cp.UIPrefs.EnabledLibraries == nil {
+		cp.UIPrefs.EnabledLibraries = DefaultUIPreferences().EnabledLibraries
 	}
 	return cp
 }

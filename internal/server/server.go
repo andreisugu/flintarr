@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/andreisugu/flintarr/internal/lists"
 	"github.com/andreisugu/flintarr/internal/mediaserver"
 	"github.com/andreisugu/flintarr/internal/metadata"
+	"github.com/andreisugu/flintarr/internal/naming"
 	"github.com/andreisugu/flintarr/internal/notify"
 	"github.com/andreisugu/flintarr/internal/scanner"
 	"github.com/andreisugu/flintarr/internal/scoring"
@@ -42,41 +44,48 @@ import (
 )
 
 type Server struct {
-	store              *watchlist.Store
-	stateStore         *state.Store
-	meta               *metadata.Manager
-	searcher           *search.Client
-	subs               *subtitles.Client
-	storage            storage.Backend
-	pathMapper         *storage.PathMapper
-	tx                 downloader.Client
-	fg                 *flexget.Runner
-	envNotifier        *notify.Notifier
-	mediaServerClient  *mediaserver.Client
-	listsClient        *lists.Client
-	mediaMountRoot     string
-	rescanWebhookURL   string
-	transmissionWebURL string
-	basePath           string
-	webhookSecret      string
-	authMode           string
-	authHeader         string
-	authToken          string
-	authTokenHash      string
-	apiKeyOverride     string
-	trustedProxies     []netip.Prefix
-	allowPublicICS     bool
-	enableMetrics      bool
-	metrics            *metricsCollector
-	loginLimiter       *loginRateLimiter
-	startedAt          time.Time
-	arrCmds            *arrCommandTracker
-	indexerStats       *arrIndexerStats
-	seerrCache         *seerrMediaCache
-	version            string
-	webFS              fs.FS
-	mux                *http.ServeMux
-	movieMetaSearch    func(context.Context, string) ([]metadata.MovieDiscoverResult, error)
+	store                  *watchlist.Store
+	stateStore             *state.Store
+	meta                   *metadata.Manager
+	searcher               *search.Client
+	subs                   *subtitles.Client
+	storage                storage.Backend
+	pathMapper             *storage.PathMapper
+	tx                     downloader.Client
+	fg                     *flexget.Runner
+	envNotifier            *notify.Notifier
+	mediaServerClient      *mediaserver.Client
+	listsClient            *lists.Client
+	mediaMountRoot         string
+	rescanWebhookURL       string
+	transmissionWebURL     string
+	cfgMu                  sync.RWMutex
+	baseSubs               *subtitles.Client
+	baseStorage            storage.Backend
+	basePathMapper         *storage.PathMapper
+	baseTx                 downloader.Client
+	baseRescanWebhookURL   string
+	baseTransmissionWebURL string
+	basePath               string
+	webhookSecret          string
+	authMode               string
+	authHeader             string
+	authToken              string
+	authTokenHash          string
+	apiKeyOverride         string
+	trustedProxies         []netip.Prefix
+	allowPublicICS         bool
+	enableMetrics          bool
+	metrics                *metricsCollector
+	loginLimiter           *loginRateLimiter
+	startedAt              time.Time
+	arrCmds                *arrCommandTracker
+	indexerStats           *arrIndexerStats
+	seerrCache             *seerrMediaCache
+	version                string
+	webFS                  fs.FS
+	mux                    *http.ServeMux
+	movieMetaSearch        func(context.Context, string) ([]metadata.MovieDiscoverResult, error)
 }
 
 type Dependencies struct {
@@ -162,41 +171,48 @@ func New(deps Dependencies) *Server {
 	}
 
 	s := &Server{
-		store:              deps.Store,
-		stateStore:         st,
-		meta:               deps.Meta,
-		searcher:           srch,
-		subs:               subc,
-		storage:            storeBackend,
-		pathMapper:         deps.PathMapper,
-		tx:                 dlClient,
-		fg:                 deps.Flexget,
-		envNotifier:        deps.Notifier,
-		mediaServerClient:  mediaserver.New(),
-		listsClient:        lists.New(),
-		mediaMountRoot:     deps.MediaMountRoot,
-		rescanWebhookURL:   strings.TrimSpace(deps.RescanWebhookURL),
-		transmissionWebURL: strings.TrimSpace(deps.TransmissionWebURL),
-		basePath:           normalizeBasePath(deps.BasePath),
-		webhookSecret:      deps.WebhookSecret,
-		authMode:           authMode,
-		authHeader:         authHeader,
-		authToken:          authToken,
-		authTokenHash:      authTokenHash,
-		apiKeyOverride:     strings.TrimSpace(deps.APIKey),
-		trustedProxies:     parseTrustedProxies(trustedProxiesRaw),
-		allowPublicICS:     deps.AllowPublicICS,
-		enableMetrics:      deps.EnableMetrics,
-		metrics:            newMetricsCollector(),
-		loginLimiter:       newLoginRateLimiter(10, 256),
-		startedAt:          time.Now().UTC(),
-		arrCmds:            newArrCommandTracker(),
-		indexerStats:       newArrIndexerStats(),
-		seerrCache:         newSeerrMediaCache(),
-		version:            deps.Version,
-		webFS:              deps.WebFS,
-		mux:                http.NewServeMux(),
+		store:                  deps.Store,
+		stateStore:             st,
+		meta:                   deps.Meta,
+		searcher:               srch,
+		subs:                   subc,
+		storage:                storeBackend,
+		pathMapper:             deps.PathMapper,
+		tx:                     dlClient,
+		fg:                     deps.Flexget,
+		envNotifier:            deps.Notifier,
+		mediaServerClient:      mediaserver.New(),
+		listsClient:            lists.New(),
+		mediaMountRoot:         deps.MediaMountRoot,
+		rescanWebhookURL:       strings.TrimSpace(deps.RescanWebhookURL),
+		transmissionWebURL:     strings.TrimSpace(deps.TransmissionWebURL),
+		baseSubs:               subc,
+		baseStorage:            storeBackend,
+		basePathMapper:         deps.PathMapper,
+		baseTx:                 dlClient,
+		baseRescanWebhookURL:   strings.TrimSpace(deps.RescanWebhookURL),
+		baseTransmissionWebURL: strings.TrimSpace(deps.TransmissionWebURL),
+		basePath:               normalizeBasePath(deps.BasePath),
+		webhookSecret:          deps.WebhookSecret,
+		authMode:               authMode,
+		authHeader:             authHeader,
+		authToken:              authToken,
+		authTokenHash:          authTokenHash,
+		apiKeyOverride:         strings.TrimSpace(deps.APIKey),
+		trustedProxies:         parseTrustedProxies(trustedProxiesRaw),
+		allowPublicICS:         deps.AllowPublicICS,
+		enableMetrics:          deps.EnableMetrics,
+		metrics:                newMetricsCollector(),
+		loginLimiter:           newLoginRateLimiter(10, 256),
+		startedAt:              time.Now().UTC(),
+		arrCmds:                newArrCommandTracker(),
+		indexerStats:           newArrIndexerStats(),
+		seerrCache:             newSeerrMediaCache(),
+		version:                deps.Version,
+		webFS:                  deps.WebFS,
+		mux:                    http.NewServeMux(),
 	}
+	s.applyRuntimeOverrides()
 	s.registerRoutes()
 	return s
 }
@@ -337,6 +353,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/indexers/torznab/test", s.handleTestTorznab)
 	s.mux.HandleFunc("POST /api/indexers/breaker/reset", s.handleResetBreaker)
 	s.mux.HandleFunc("POST /api/media-servers/test", s.handleTestMediaServer)
+	s.mux.HandleFunc("POST /api/naming/preview", s.handleNamingPreview)
+	s.mux.HandleFunc("POST /api/downloader/test", s.handleTestDownloader)
+	s.mux.HandleFunc("POST /api/storage/test", s.handleTestStorage)
+	s.mux.HandleFunc("POST /api/indexers/import-yaml", s.handleImportIndexersYAML)
 	s.mux.HandleFunc("GET /api/scoring/presets", s.handleScoringPresets)
 	s.mux.HandleFunc("POST /api/scoring/presets/{id}/apply", s.handleApplyScoringPreset)
 	s.mux.HandleFunc("POST /api/lists/sync", s.handleSyncImportLists)
@@ -469,6 +489,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"blocklist_count":      len(stSnap.Blocklist),
 		"auto_clean_completed": stSnap.AutoCleanCompleted,
 		"notify_enabled":       notifier != nil && notifier.Enabled(),
+		"ui_prefs":             stSnap.UIPrefs,
 	})
 }
 
@@ -1428,6 +1449,7 @@ func (s *Server) buildRenamePlan(ctx context.Context, sr watchlist.Series, sm *m
 		existingRel[filepath.ToSlash(f.RelPath)] = true
 	}
 
+	namingCfg := s.stateStore.Snapshot().Naming
 	var plan []RenameCandidate
 	for _, f := range disk.Files {
 		if f.Season <= 0 || f.Episode <= 0 {
@@ -1435,21 +1457,15 @@ func (s *Server) buildRenamePlan(ctx context.Context, sr watchlist.Series, sm *m
 		}
 		ext := filepath.Ext(f.Filename)
 		epTitle := epTitles[epKey(f.Season, f.Episode)]
-		newName := fmt.Sprintf("%s - S%02dE%02d", seriesPrefix, f.Season, f.Episode)
-		if epTitle != "" {
-			cleanEp := watchlist.SanitizeFolderName(epTitle)
-			if len(cleanEp) > 80 {
-				cleanEp = strings.TrimSpace(cleanEp[:80])
-			}
-			if cleanEp != "" {
-				newName += " - " + cleanEp
-			}
-		}
-		if qTitle := scanner.FormatQualityTitle(f.Source, f.Quality, f.Proper); qTitle != "" {
-			newName += " " + qTitle
-		}
-		newName += ext
-		newRel := fmt.Sprintf("Season %02d/%s", f.Season, newName)
+		qTitle := scanner.FormatQualityTitle(f.Source, f.Quality, f.Proper)
+		newRel := naming.FormatEpisodePath(namingCfg, naming.EpisodeInput{
+			SeriesTitle:  seriesPrefix,
+			Season:       f.Season,
+			Episode:      f.Episode,
+			EpisodeTitle: epTitle,
+			QualityTitle: qTitle,
+			Ext:          ext,
+		})
 		oldRel := filepath.ToSlash(f.RelPath)
 		if oldRel == newRel {
 			continue
@@ -3152,6 +3168,10 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"custom_indexers":         customViews,
 		"breaker":                 s.searcher.BreakerSnapshot(),
 		"scoring":                 snap.Scoring,
+		"search_prefs":            snap.SearchPrefs,
+		"naming":                  snap.Naming,
+		"naming_preview":          naming.Preview(snap.Naming),
+		"ui_prefs":                snap.UIPrefs,
 		"profiles":                snap.Profiles,
 		"presets":                 scoring.BuiltinPresets(),
 		"notify":                  notifyView,
@@ -3164,9 +3184,17 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"webdav_enabled":          s.storageEnabled(),
 		"storage_backend":         s.storageName(),
 		"storage_hardlinks":       s.storageHardlinks(),
+		"storage_config":          storageConfigRedactedView(snap.Storage),
 		"downloader":              s.downloaderName(),
-		"anime_feeds":             wl.AnimeFeeds,
-		"show_feeds":              wl.ShowFeeds,
+		"downloader_config":       downloaderConfigRedactedView(snap.Downloader),
+		"general_config": map[string]any{
+			"subtitle_langs":               snap.General.SubtitleLangs,
+			"rescan_webhook_url":           snap.General.RescanWebhookURL,
+			"wanted_cooldown_hours":        snap.General.WantedCooldownHours,
+			"effective_rescan_webhook_url": s.rescanWebhookURL,
+		},
+		"anime_feeds": wl.AnimeFeeds,
+		"show_feeds":  wl.ShowFeeds,
 	})
 }
 
@@ -3191,6 +3219,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		RootFolders           *[]state.RootFolder       `json:"root_folders"`
 		ImportLists           *[]lists.ImportListConfig `json:"import_lists"`
 		Scoring               *state.ScoringConfig      `json:"scoring"`
+		SearchPrefs           *state.SearchPreferences  `json:"search_prefs"`
+		Naming                *state.NamingConfig       `json:"naming"`
+		UIPrefs               *state.UIPreferences      `json:"ui_prefs"`
+		DownloaderConfig      *downloaderConfigUpdReq   `json:"downloader_config"`
+		StorageConfig         *storageConfigUpdReq      `json:"storage_config"`
+		GeneralConfig         *state.GeneralOverrides   `json:"general_config"`
 		Profiles              []state.QualityProfile    `json:"profiles"`
 		Notify                *notifyUpdateReq          `json:"notify"`
 		AutoCleanCompleted    *bool                     `json:"auto_clean_completed"`
@@ -3322,7 +3356,137 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			d.Scoring = *req.Scoring
 		}
 		if req.Profiles != nil && len(req.Profiles) > 0 {
-			d.Profiles = req.Profiles
+			cleanProfiles, perr := sanitizeQualityProfiles(req.Profiles)
+			if perr != nil {
+				return perr
+			}
+			d.Profiles = cleanProfiles
+		}
+		if req.SearchPrefs != nil {
+			sp := *req.SearchPrefs
+			if sp.EpisodeMinMB < 0 {
+				sp.EpisodeMinMB = 0
+			}
+			if sp.EpisodeCompactMB < 0 {
+				sp.EpisodeCompactMB = 0
+			}
+			if sp.EpisodeLargeMB < 0 {
+				sp.EpisodeLargeMB = 0
+			}
+			if sp.EpisodeBloatedMB < 0 {
+				sp.EpisodeBloatedMB = 0
+			}
+			if sp.MovieMaxGB < 0 {
+				sp.MovieMaxGB = 0
+			}
+			sp.MustContain = cleanStrings(sp.MustContain)
+			sp.MustNotContain = cleanStrings(sp.MustNotContain)
+			d.SearchPrefs = sp
+		}
+		if req.Naming != nil {
+			n := *req.Naming
+			def := state.DefaultNamingConfig()
+			if strings.TrimSpace(n.SeasonFolderFormat) == "" {
+				n.SeasonFolderFormat = def.SeasonFolderFormat
+			}
+			if strings.TrimSpace(n.EpisodeFormat) == "" {
+				n.EpisodeFormat = def.EpisodeFormat
+			}
+			if strings.TrimSpace(n.MovieFolderFormat) == "" {
+				n.MovieFolderFormat = def.MovieFolderFormat
+			}
+			if strings.TrimSpace(n.MovieFileFormat) == "" {
+				n.MovieFileFormat = def.MovieFileFormat
+			}
+			d.Naming = n
+		}
+		if req.UIPrefs != nil {
+			up := *req.UIPrefs
+			switch strings.ToLower(strings.TrimSpace(up.DefaultRoute)) {
+			case "calendar", "series", "movies", "discover", "wanted", "queue":
+				up.DefaultRoute = strings.ToLower(strings.TrimSpace(up.DefaultRoute))
+			default:
+				up.DefaultRoute = "calendar"
+			}
+			if strings.ToLower(strings.TrimSpace(up.CalendarWeekStart)) == "sunday" {
+				up.CalendarWeekStart = "sunday"
+			} else {
+				up.CalendarWeekStart = "monday"
+			}
+			if strings.ToLower(strings.TrimSpace(up.TimeFormat)) == "12h" {
+				up.TimeFormat = "12h"
+			} else {
+				up.TimeFormat = "24h"
+			}
+			if up.EnabledLibraries == nil {
+				up.EnabledLibraries = []string{}
+			} else {
+				up.EnabledLibraries = cleanStrings(up.EnabledLibraries)
+			}
+			d.UIPrefs = up
+		}
+		if req.DownloaderConfig != nil {
+			dc := req.DownloaderConfig
+			next := state.DownloaderOverride{
+				Enabled:  dc.Enabled,
+				Backend:  strings.ToLower(strings.TrimSpace(dc.Backend)),
+				Host:     strings.TrimSpace(dc.Host),
+				Port:     dc.Port,
+				URL:      strings.TrimSpace(dc.URL),
+				User:     strings.TrimSpace(dc.User),
+				Pass:     d.Downloader.Pass,
+				APIKey:   d.Downloader.APIKey,
+				WebUIURL: strings.TrimSpace(dc.WebUIURL),
+			}
+			if dc.ClearPass {
+				next.Pass = ""
+			} else if dc.Pass != nil && strings.TrimSpace(*dc.Pass) != "" && strings.TrimSpace(*dc.Pass) != "[REDACTED]" {
+				next.Pass = *dc.Pass
+			}
+			if dc.ClearAPIKey {
+				next.APIKey = ""
+			} else if dc.APIKey != nil && strings.TrimSpace(*dc.APIKey) != "" && strings.TrimSpace(*dc.APIKey) != "[REDACTED]" {
+				next.APIKey = strings.TrimSpace(*dc.APIKey)
+			}
+			if next.Enabled {
+				if _, berr := buildDownloaderFromOverride(next); berr != nil {
+					return berr
+				}
+			}
+			d.Downloader = next
+		}
+		if req.StorageConfig != nil {
+			sc := req.StorageConfig
+			next := state.StorageOverride{
+				Enabled:         sc.Enabled,
+				Mode:            strings.ToLower(strings.TrimSpace(sc.Mode)),
+				UseHardlinks:    sc.UseHardlinks,
+				WebDAVURL:       strings.TrimSpace(sc.WebDAVURL),
+				WebDAVUser:      strings.TrimSpace(sc.WebDAVUser),
+				WebDAVPass:      d.Storage.WebDAVPass,
+				WebDAVPrefix:    strings.TrimSpace(sc.WebDAVPrefix),
+				DownloadPathMap: strings.TrimSpace(sc.DownloadPathMap),
+			}
+			if sc.ClearWebDAVPass {
+				next.WebDAVPass = ""
+			} else if sc.WebDAVPass != nil && strings.TrimSpace(*sc.WebDAVPass) != "" && strings.TrimSpace(*sc.WebDAVPass) != "[REDACTED]" {
+				next.WebDAVPass = *sc.WebDAVPass
+			}
+			if next.Enabled {
+				if _, _, serr := s.buildStorageFromOverride(next); serr != nil {
+					return serr
+				}
+			}
+			d.Storage = next
+		}
+		if req.GeneralConfig != nil {
+			gc := *req.GeneralConfig
+			gc.SubtitleLangs = strings.TrimSpace(gc.SubtitleLangs)
+			gc.RescanWebhookURL = strings.TrimSpace(gc.RescanWebhookURL)
+			if gc.WantedCooldownHours < 0 {
+				gc.WantedCooldownHours = 0
+			}
+			d.General = gc
 		}
 		if req.Notify != nil {
 			d.Notify.Type = strings.ToLower(strings.TrimSpace(req.Notify.Type))
@@ -3501,17 +3665,35 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if req.DownloaderConfig != nil || req.StorageConfig != nil || req.GeneralConfig != nil {
+		s.applyRuntimeOverrides()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":                      true,
-		"indexers":                updated.Indexers,
-		"scoring":                 updated.Scoring,
-		"profiles":                updated.Profiles,
-		"media_servers":           mediaServerRedactedViews(updated.MediaServers),
-		"root_folders":            updated.RootFolders,
-		"import_lists":            updated.ImportLists,
+		"ok":                true,
+		"indexers":          updated.Indexers,
+		"scoring":           updated.Scoring,
+		"search_prefs":      updated.SearchPrefs,
+		"naming":            updated.Naming,
+		"naming_preview":    naming.Preview(updated.Naming),
+		"ui_prefs":          updated.UIPrefs,
+		"profiles":          updated.Profiles,
+		"media_servers":     mediaServerRedactedViews(updated.MediaServers),
+		"root_folders":      updated.RootFolders,
+		"import_lists":      updated.ImportLists,
+		"downloader":        s.downloaderName(),
+		"downloader_config": downloaderConfigRedactedView(updated.Downloader),
+		"storage_backend":   s.storageName(),
+		"storage_hardlinks": s.storageHardlinks(),
+		"storage_config":    storageConfigRedactedView(updated.Storage),
+		"general_config": map[string]any{
+			"subtitle_langs":               updated.General.SubtitleLangs,
+			"rescan_webhook_url":           updated.General.RescanWebhookURL,
+			"wanted_cooldown_hours":        updated.General.WantedCooldownHours,
+			"effective_rescan_webhook_url": s.rescanWebhookURL,
+		},
 		"auto_clean_completed":    updated.AutoCleanCompleted,
 		"auto_organize_completed": updated.AutoOrganizeCompleted,
 	})
@@ -3712,6 +3894,10 @@ func (s *Server) indexerCatalog() []search.IndexerMeta {
 func (s *Server) multiSearch(ctx context.Context, req search.MultiSearchRequest) search.MultiSearchResponse {
 	if len(req.Indexers) == 0 {
 		req.Indexers = s.configuredIndexers()
+	}
+	if req.SearchPrefs == nil && s.stateStore != nil {
+		sp := s.stateStore.Snapshot().SearchPrefs
+		req.SearchPrefs = &sp
 	}
 	return s.searcher.MultiSearch(ctx, req)
 }
@@ -3984,6 +4170,15 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 			st.MediaServers[i].APIKey = "[REDACTED]"
 		}
 	}
+	if st.Downloader.Pass != "" {
+		st.Downloader.Pass = "[REDACTED]"
+	}
+	if st.Downloader.APIKey != "" {
+		st.Downloader.APIKey = "[REDACTED]"
+	}
+	if st.Storage.WebDAVPass != "" {
+		st.Storage.WebDAVPass = "[REDACTED]"
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="flintarr-backup-%s.json"`, time.Now().UTC().Format("20060102")))
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -4094,6 +4289,15 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 			if incoming.RootFolders == nil {
 				incoming.RootFolders = []state.RootFolder{}
 			}
+			if incoming.Downloader.Pass == "[REDACTED]" || (incoming.Downloader.Pass == "" && incoming.Downloader.Enabled == d.Downloader.Enabled) {
+				incoming.Downloader.Pass = d.Downloader.Pass
+			}
+			if incoming.Downloader.APIKey == "[REDACTED]" || (incoming.Downloader.APIKey == "" && incoming.Downloader.Enabled == d.Downloader.Enabled) {
+				incoming.Downloader.APIKey = d.Downloader.APIKey
+			}
+			if incoming.Storage.WebDAVPass == "[REDACTED]" || (incoming.Storage.WebDAVPass == "" && incoming.Storage.Enabled == d.Storage.Enabled) {
+				incoming.Storage.WebDAVPass = d.Storage.WebDAVPass
+			}
 			if incoming.ImportLists == nil {
 				incoming.ImportLists = []lists.ImportListConfig{}
 			}
@@ -4104,6 +4308,7 @@ func (s *Server) handleBackupRestore(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.applyRuntimeOverrides()
 		restoredState = true
 	}
 
